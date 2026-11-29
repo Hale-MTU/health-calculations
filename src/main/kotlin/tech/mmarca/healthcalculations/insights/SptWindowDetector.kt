@@ -81,9 +81,27 @@ object SptWindowDetector {
             heart == null -> SptWindow(angle.first, angle.last + 1, Source.ANGLE)
             else -> tighten(angle, heart, config)
         }
+        if (wornIn(window, wear) >= config.minWornMinutes) return window
+        // The arm angle's window is too short for a night where the movement is thin (a recording the
+        // processor dozed through: most minutes have no samples). The heart rate window may still hold one.
+        val pulse = heart ?: heartRateWindow(grid, wear, config) ?: return null
+        // Where the two windows touch, the night runs from the first onset to the last end: the angle window
+        // holds the still stretch the thin movement could find, the heart rate window the rest of the night.
+        val fallback = if (angle != null && gapBetween(angle, pulse) <= config.heartRateGapMergeMinutes) {
+            SptWindow(minOf(angle.first, pulse.first), maxOf(angle.last, pulse.last) + 1, Source.BOTH)
+        } else {
+            SptWindow(pulse.first, pulse.last + 1, Source.HEART_RATE)
+        }
+        return fallback.takeIf { wornIn(it, wear) >= config.minWornMinutes }
+    }
+
+    /** Minutes between two inclusive ranges; zero or less where they touch or overlap. */
+    private fun gapBetween(a: IntRange, b: IntRange): Int = maxOf(a.first, b.first) - minOf(a.last, b.last) - 1
+
+    private fun wornIn(window: SptWindow, wear: WearStates): Int {
         var worn = 0
         for (index in window.onset until window.end) if (wear.isWorn(index)) worn++
-        return window.takeIf { worn >= config.minWornMinutes }
+        return worn
     }
 
     private fun tighten(angle: IntRange, heart: IntRange, config: Config): SptWindow {

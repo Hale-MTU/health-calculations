@@ -107,4 +107,34 @@ class SptWindowDetectorTest {
 
         assertNull(detect(rows))
     }
+
+    /** A thin recording: the movement finds only a short still stretch, the pulse sinks for hours. */
+    private fun thinNight(stillFrom: Int, stillTo: Int): List<WearSleepMinute> = minutes(start, 600) { index, time ->
+        val asleepPulse = index in 100 until 500
+        worn(time, movement = 0f, heartRate = if (asleepPulse) 50f else 75f, zAngleDelta = if (index in stillFrom until stillTo) 0.4f else 6f)
+    }
+
+    @Test
+    fun `an angle window too short for a night gives way to the heart rate window it touches`() {
+        // 120 still minutes inside a pulse that sinks for 400: the angle window alone is no night.
+        val window = detect(thinNight(stillFrom = 100, stillTo = 220))
+
+        assertNotNull(window)
+        window!!
+        assertTrue("onset ${window.onset}", window.onset in 95..110)
+        assertTrue("end ${window.end}", window.end in 495..510)
+        assertEquals(SptWindowDetector.Source.BOTH, window.source)
+    }
+
+    @Test
+    fun `a short angle window far from the heart rate window leaves the heart rate window alone`() {
+        // The still stretch is at the evening's start, over 90 minutes before the sinking pulse.
+        val window = detect(thinNight(stillFrom = 0, stillTo = 3))
+
+        assertNotNull(window)
+        window!!
+        assertTrue("onset ${window.onset}", window.onset in 95..110)
+        assertTrue("end ${window.end}", window.end in 495..510)
+        assertEquals(SptWindowDetector.Source.HEART_RATE, window.source)
+    }
 }
