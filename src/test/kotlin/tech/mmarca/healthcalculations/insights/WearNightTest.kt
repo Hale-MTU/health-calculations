@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import tech.mmarca.healthcalculations.model.WearMinuteFlags
 
 class WearNightTest {
 
@@ -79,5 +80,32 @@ class WearNightTest {
         assertEquals(estimated.window.length, reasons["windowMin"])
         assertEquals(estimated.window.source, reasons["windowSource"])
         assertEquals(estimated.wornMinutes, reasons["wornMin"])
+    }
+
+    @Test
+    fun `a full recording is described as full`() {
+        val rows = WearSleepFixtures.wornNight(start)
+        val estimated = WearNight.estimate(rows, night, offset)!!
+
+        val quality = WearNight.dataQuality(rows, estimated)
+
+        assertEquals(WearNight.Level.FULL, quality.level)
+        assertTrue(quality.describe(), quality.describe().startsWith("Recording behind this estimate: full; movement in "))
+    }
+
+    @Test
+    fun `a night with a pulse every ten minutes says so`() {
+        val rows = WearSleepFixtures.wornNight(start).mapIndexed { index, row ->
+            if (index % 10 == 0) row else row.copy(
+                heartRate = null, heartRateSamples = 0, heartRateSd = null,
+                flags = WearMinuteFlags(row.flags.bits and WearMinuteFlags.HR_RECORDING.inv()),
+            )
+        }
+        val estimated = WearNight.estimate(rows, night, offset)!!
+
+        val quality = WearNight.dataQuality(rows, estimated)
+
+        assertEquals(WearNight.Level.REDUCED, quality.level)
+        assertTrue(quality.describe(), "a pulse about every 10 min" in quality.describe())
     }
 }
