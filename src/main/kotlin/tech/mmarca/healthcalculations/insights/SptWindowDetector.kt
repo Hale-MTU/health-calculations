@@ -57,6 +57,8 @@ object SptWindowDetector {
         val heartRateQuantile: Float = 0.40f,
         val heartRateMedianHalf: Int = 2,
         val heartRateMinSequenceMinutes: Int = 20,
+        /** How far a minute without a pulse may borrow the nearest one, when none of the night's minutes made a window without. */
+        val heartRateFillMinutes: Int = 15,
         val heartRateGapMergeMinutes: Int = 90,
         /**
          * Whether the heart rate window may tighten the angle window's end.
@@ -125,15 +127,36 @@ object SptWindowDetector {
         return longestBlock(still, wear, config.angleBlockMinMinutes, config.angleGapMergeMinutes)
     }
 
-    /** The heart rate quantile method. Inclusive grid indices, or null. */
-    fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): IntRange? {
+    /**
+     * The heart rate quantile method. Inclusive grid indices, or null. A night recorded with a pulse
+     * every few minutes (the watch's power save) leaves most minutes without one and so no run long
+     * enough; then each minute without a pulse takes the nearest one within
+     * [Config.heartRateFillMinutes] and the method is tried again. A night that was found is not touched.
+     */
+    fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): IntRange? =
+        heartRateWindow(grid, wear, config, fillMinutes = 0) ?: heartRateWindow(grid, wear, config, config.heartRateFillMinutes)
+
+    private fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config, fillMinutes: Int): IntRange? {
         val n = grid.size
         val rate = FloatArray(n) { index -> if (wear.isWorn(index)) grid.heartRate[index] else Float.NaN }
         val cutoff = percentile(rate, config.heartRateQuantile) ?: return null
-        val low = FloatArray(n) { index -> if (rate[index].isNaN()) Float.NaN else if (rate[index] <= cutoff) 1f else 0f }
+        val own = FloatArray(n) { index -> if (rate[index].isNaN()) Float.NaN else if (rate[index] <= cutoff) 1f else 0f }
+        val low = if (fillMinutes > 0) nearestWithin(own, fillMinutes) else own
         val smoothed = rollingMedian(low, config.heartRateMedianHalf)
         val asleep = BooleanArray(n) { index -> !smoothed[index].isNaN() && smoothed[index] >= 0.5f }
         return longestBlock(asleep, wear, config.heartRateMinSequenceMinutes, config.heartRateGapMergeMinutes)
+    }
+
+    /** [values] with each NaN taking the nearest finite value within [reach] places; the earlier one on a tie. */
+    private fun nearestWithin(values: FloatArray, reach: Int): FloatArray = FloatArray(values.size) { index ->
+        if (!values[index].isNaN()) return@FloatArray values[index]
+        for (distance in 1..reach) {
+            val before = index - distance
+            if (before >= 0 && !values[before].isNaN()) return@FloatArray values[before]
+            val after = index + distance
+            if (after < values.size && !values[after].isNaN()) return@FloatArray values[after]
+        }
+        Float.NaN
     }
 
     /**

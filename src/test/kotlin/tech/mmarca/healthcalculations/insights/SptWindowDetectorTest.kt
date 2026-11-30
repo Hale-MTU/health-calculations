@@ -9,6 +9,7 @@ import org.junit.Test
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.minutes
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.table
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.worn
+import tech.mmarca.healthcalculations.model.WearMinuteFlags
 import tech.mmarca.healthcalculations.model.WearSleepMinute
 
 class SptWindowDetectorTest {
@@ -136,5 +137,30 @@ class SptWindowDetectorTest {
         assertTrue("onset ${window.onset}", window.onset in 95..110)
         assertTrue("end ${window.end}", window.end in 495..510)
         assertEquals(SptWindowDetector.Source.HEART_RATE, window.source)
+    }
+
+    /** The pulse sampled every [every] minutes only, as the watch's power save keeps it. */
+    private fun thinPulse(every: Int): List<WearSleepMinute> = thinNight(stillFrom = 100, stillTo = 220).mapIndexed { index, row ->
+        if (index % every == 0) row else row.copy(heartRate = null, heartRateSamples = 0, heartRateSd = null, flags = WearMinuteFlags(row.flags.bits and WearMinuteFlags.HR_RECORDING.inv()))
+    }
+
+    @Test
+    fun `a pulse every ten minutes still finds the night the pulse sinks in`() {
+        val window = detect(thinPulse(every = 10))
+
+        assertNotNull(window)
+        window!!
+        assertTrue("onset ${window.onset}", window.onset in 90..130)
+        assertTrue("end ${window.end}", window.end in 480..520)
+    }
+
+    @Test
+    fun `a pulse every hour still gives the night's span, within a few minutes`() {
+        val grid = WearMinuteGrid.of(thinPulse(every = 60))!!
+
+        val window = SptWindowDetector.heartRateWindow(grid, WearStateDetector.detect(grid), SptWindowDetector.Config())
+
+        assertNotNull(window)
+        assertTrue("window $window", window!!.first in 90..130 && window.last in 480..520)
     }
 }
