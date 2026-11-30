@@ -57,8 +57,8 @@ object SptWindowDetector {
         val heartRateQuantile: Float = 0.40f,
         val heartRateMedianHalf: Int = 2,
         val heartRateMinSequenceMinutes: Int = 20,
-        /** How far a minute without a pulse may borrow the nearest one, when none of the night's minutes made a window without. */
-        val heartRateFillMinutes: Int = 15,
+        /** The longest stretch between two pulse samples that is drawn as a line, when no window was found without. */
+        val heartRateFillMinutes: Int = 30,
         val heartRateGapMergeMinutes: Int = 90,
         /**
          * Whether the heart rate window may tighten the angle window's end.
@@ -130,33 +130,46 @@ object SptWindowDetector {
     /**
      * The heart rate quantile method. Inclusive grid indices, or null. A night recorded with a pulse
      * every few minutes (the watch's power save) leaves most minutes without one and so no run long
-     * enough; then each minute without a pulse takes the nearest one within
-     * [Config.heartRateFillMinutes] and the method is tried again. A night that was found is not touched.
+     * enough; then the minutes between two pulses no more than
+     * [Config.heartRateFillMinutes] of it is drawn on the line between two samples, and the method is tried again. A night that was found is not touched.
      */
     fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): IntRange? =
         heartRateWindow(grid, wear, config, fillMinutes = 0) ?: heartRateWindow(grid, wear, config, config.heartRateFillMinutes)
 
     private fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config, fillMinutes: Int): IntRange? {
         val n = grid.size
-        val rate = FloatArray(n) { index -> if (wear.isWorn(index)) grid.heartRate[index] else Float.NaN }
+        val measured = FloatArray(n) { index -> if (wear.isWorn(index)) grid.heartRate[index] else Float.NaN }
+        val rate = if (fillMinutes > 0) interpolated(measured, fillMinutes) else measured
         val cutoff = percentile(rate, config.heartRateQuantile) ?: return null
-        val own = FloatArray(n) { index -> if (rate[index].isNaN()) Float.NaN else if (rate[index] <= cutoff) 1f else 0f }
-        val low = if (fillMinutes > 0) nearestWithin(own, fillMinutes) else own
+        val low = FloatArray(n) { index -> if (rate[index].isNaN()) Float.NaN else if (rate[index] <= cutoff) 1f else 0f }
         val smoothed = rollingMedian(low, config.heartRateMedianHalf)
         val asleep = BooleanArray(n) { index -> !smoothed[index].isNaN() && smoothed[index] >= 0.5f }
         return longestBlock(asleep, wear, config.heartRateMinSequenceMinutes, config.heartRateGapMergeMinutes)
     }
 
-    /** [values] with each NaN taking the nearest finite value within [reach] places; the earlier one on a tie. */
-    private fun nearestWithin(values: FloatArray, reach: Int): FloatArray = FloatArray(values.size) { index ->
-        if (!values[index].isNaN()) return@FloatArray values[index]
-        for (distance in 1..reach) {
-            val before = index - distance
-            if (before >= 0 && !values[before].isNaN()) return@FloatArray values[before]
-            val after = index + distance
-            if (after < values.size && !values[after].isNaN()) return@FloatArray values[after]
+    /**
+     * [values], a pulse every few minutes, as a pulse every minute: each sample first becomes the median of
+     * itself and its two neighbouring samples (one lone spike, an arm lifted, is not carried to its
+     * neighbours), then the minutes between two samples no more than [gap] apart are drawn on the line between
+     * them. A minute further from a sample than that stays NaN.
+     */
+    private fun interpolated(values: FloatArray, gap: Int): FloatArray {
+        val at = values.indices.filter { !values[it].isNaN() }
+        val steady = at.mapIndexed { i, index ->
+            val around = listOf(values[at[maxOf(0, i - 1)]], values[index], values[at[minOf(at.size - 1, i + 1)]]).sorted()
+            around[1]
         }
-        Float.NaN
+        val out = FloatArray(values.size) { Float.NaN }
+        for (i in at.indices) {
+            out[at[i]] = steady[i]
+            val next = at.getOrNull(i + 1) ?: continue
+            if (next - at[i] > gap) continue
+            for (index in at[i] + 1 until next) {
+                val share = (index - at[i]).toFloat() / (next - at[i])
+                out[index] = steady[i] + (steady[i + 1] - steady[i]) * share
+            }
+        }
+        return out
     }
 
     /**

@@ -155,12 +155,23 @@ class SptWindowDetectorTest {
     }
 
     @Test
-    fun `a pulse every hour still gives the night's span, within a few minutes`() {
-        val grid = WearMinuteGrid.of(thinPulse(every = 60))!!
+    fun `a pulse every half hour still gives the night's span, within a few minutes`() {
+        val grid = WearMinuteGrid.of(thinPulse(every = 30))!!
 
         val window = SptWindowDetector.heartRateWindow(grid, WearStateDetector.detect(grid), SptWindowDetector.Config())
 
         assertNotNull(window)
         assertTrue("window $window", window!!.first in 90..130 && window.last in 480..520)
+    }
+
+    @Test
+    fun `one extreme pulse sample does not cut the night in two`() {
+        // A pulse every ten minutes, one sample in the middle of the night at 140 (an arm lifted).
+        val rows = thinPulse(every = 10).mapIndexed { index, row -> if (index == 300) row.copy(heartRate = 140f) else row }
+
+        val window = detect(rows)
+
+        assertNotNull(window)
+        assertTrue("onset ${window!!.onset} end ${window.end}", window.onset in 90..130 && window.end in 480..520)
     }
 }
