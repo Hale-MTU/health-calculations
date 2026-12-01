@@ -1,6 +1,7 @@
 package tech.mmarca.healthcalculations.insights
 
 import kotlin.math.sqrt
+import tech.mmarca.healthcalculations.model.SleepMinuteKind
 
 /**
  * Finds the night's sleep period time window on the grid before any minute
@@ -91,7 +92,10 @@ object SptWindowDetector {
      * recorded while the processor dozed before the sleep hold began, are left out of an angle window although
      * the pulse shows them: a pulse within [Config.onsetPulseMarginBpm] of the window's median (a seven-minute
      * median, so one reading does not decide), no more than [Config.onsetMaxTurns] minutes in ten the arm was measured moving in, the watch worn,
-     * and at most [Config.maxOnsetExtensionMinutes]. A minute the arm was measured in is never taken over.
+     * and at most [Config.maxOnsetExtensionMinutes]. A minute the arm was measured in is never taken over, and
+     * neither is one the watch marked awake (the screen on): a glance at the phone is evidence for that minute
+     * alone, not a turn to tally against the budget, since a wearer can lie just as still and low-pulsed
+     * watching something as falling asleep.
      */
     private fun earlierOnset(window: SptWindow, grid: WearMinuteGrid, wear: WearStates, config: Config): SptWindow {
         val inside = (window.onset until window.end).mapNotNull { index -> grid.heartRate[index].takeIf { wear.isWorn(index) && !it.isNaN() } }
@@ -108,6 +112,7 @@ object SptWindowDetector {
                 continue
             }
             if (!wear.isWorn(before)) break
+            if (grid.kinds[before] == SleepMinuteKind.AWAKE) break
             absent = 0
             // A turn in bed is a measured minute with movement; several in a few minutes are a wearer who is up.
             moving.addFirst(grid.sampleCount[before] > 0 && !grid.flags[before].isSparse && grid.movement[before] > 0f)

@@ -9,6 +9,7 @@ import org.junit.Test
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.minutes
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.table
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.worn
+import tech.mmarca.healthcalculations.model.SleepMinuteKind
 import tech.mmarca.healthcalculations.model.WearMinuteFlags
 import tech.mmarca.healthcalculations.model.WearSleepMinute
 
@@ -212,5 +213,18 @@ class SptWindowDetectorTest {
         val window = detect(lateHold(turnEvery = 2, turnsFrom = 200))!!
 
         assertTrue("onset ${window.onset}", window.onset >= 190)
+    }
+
+    @Test
+    fun `an onset does not run back through a minute the watch marked awake`() {
+        // No turn before the hold; the arm never moves at minute 150, only the screen did, and the pulse there
+        // is as low as the window's own - resting quietly awake looks the same as early sleep by pulse alone.
+        val rows = lateHold(turnEvery = 1000).mapIndexed { index, row ->
+            if (index == 150) row.copy(kind = SleepMinuteKind.AWAKE) else row
+        }
+
+        val window = detect(rows)!!
+
+        assertTrue("onset ${window.onset}", window.onset >= 151)
     }
 }
