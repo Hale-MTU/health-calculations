@@ -174,4 +174,43 @@ class SptWindowDetectorTest {
         assertNotNull(window)
         assertTrue("onset ${window!!.onset} end ${window.end}", window.onset in 90..130 && window.end in 480..520)
     }
+
+    /**
+     * The pulse sinks from minute 100, the arm is measured and still from minute 250 (the hold began late). Before it
+     * the minutes are sparse, one in [turnEvery] measured and moving: a turn in bed, or a wearer who is up.
+     */
+    private fun lateHold(turnEvery: Int, turnsFrom: Int = 0): List<WearSleepMinute> = thinNight(stillFrom = 250, stillTo = 500).mapIndexed { index, row ->
+        when {
+            index >= 250 -> row
+            index >= turnsFrom && index % turnEvery == 0 ->
+                row.copy(sampleCount = 100, movement = 5f, zAngleDelta = 30f, flags = WearMinuteFlags(row.flags.bits and WearMinuteFlags.SPARSE.inv()))
+            else -> row.copy(
+                sampleCount = 0, movement = 0f, zAngleMin = null, zAngleMax = null, zAngleDelta = null,
+                flags = WearMinuteFlags(row.flags.bits or WearMinuteFlags.SPARSE),
+            )
+        }
+    }
+
+    @Test
+    fun `an onset in minutes the arm was barely measured follows the pulse back`() {
+        // One minute in five is a measured turn: the angle window starts at 250, the pulse says the night began at 100.
+        val window = detect(lateHold(turnEvery = 5))!!
+
+        assertTrue("onset ${window.onset}", window.onset in 90..130)
+    }
+
+    @Test
+    fun `an onset does not run back through minutes where the pulse is up`() {
+        val window = detect(lateHold(turnEvery = 5))!!
+
+        assertTrue("onset ${window.onset}", window.onset >= 95)
+    }
+
+    @Test
+    fun `a wearer who is up is not taken into the night`() {
+        // Every second minute from 200 is measured and moving: the onset stops there, not at the pulse's minute 100.
+        val window = detect(lateHold(turnEvery = 2, turnsFrom = 200))!!
+
+        assertTrue("onset ${window.onset}", window.onset >= 190)
+    }
 }
