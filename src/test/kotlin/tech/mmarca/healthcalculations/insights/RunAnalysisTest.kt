@@ -81,6 +81,20 @@ class RunAnalysisTest {
     }
 
     @Test
+    fun `a half with most of its heart rate missing gives no decoupling`() {
+        fun withoutHeartRate(splits: ActivitySplits, missing: Set<Int>) =
+            ActivitySplits(splits.source, splits.splits.mapIndexed { i, s -> if (i in missing) s.copy(averageHeartRateBpm = null) else s })
+        val six = run(List(6) { 300L }, driftBpm = 3.0)
+
+        // Halves of three: two of three with a heart rate is a majority, one of three is not.
+        val oneMissing = RunAnalyzer.analyze(withoutHeartRate(six, setOf(4)), emptyList(), null)!!
+        val twoMissing = RunAnalyzer.analyze(withoutHeartRate(six, setOf(3, 4)), emptyList(), null)!!
+
+        assertNotNull(oneMissing.aerobicDecouplingPercent)
+        assertNull(twoMissing.aerobicDecouplingPercent)
+    }
+
+    @Test
     fun `fewer than four whole splits give no halves`() {
         val analysis = RunAnalyzer.analyze(run(listOf(300L, 300L, 300L)), emptyList(), null)!!
 

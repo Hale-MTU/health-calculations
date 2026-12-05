@@ -12,6 +12,11 @@ import kotlin.math.sqrt
  * here is a calculation, and the two that rest on a model say so ([RunSplitAnalysis.powerWatts] is an
  * estimate of the effort on that grade, not a measurement as a power meter makes it).
  *
+ * Both rest on the metabolic cost of running ([RunAnalyzer.runningCost]); a walk's gait follows its own
+ * curve, about half as high on the flat, so for a walk or a hike the caller passes no weight (no power).
+ * The grade adjusted pace keeps the running curve for every sport; the decoupling, a ratio of two halves
+ * on the same curve, is no less fair for it. "Stride" is the distance a step covers, as watches name it.
+ *
  * Ground contact time and vertical oscillation need the accelerometer's raw readings during the run,
  * which the watch does not keep; they are not here.
  */
