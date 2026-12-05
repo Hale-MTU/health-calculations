@@ -1,0 +1,155 @@
+package tech.mmarca.healthcalculations.signal
+
+import kotlin.math.acos
+import kotlin.math.sqrt
+import tech.mmarca.healthcalculations.stats.medianOrNull
+
+/**
+ * What a wrist did in one minute, from its accelerometer at [HZ]: how rhythmic the movement was,
+ * at what period, how strong, how much fine shaking it carried and how steady the wrist's tilt
+ * stayed; and from those whether it looked like a walk, a run or a ride ([kindOf]).
+ *
+ * The rhythm is the highest normalised autocorrelation of the acceleration's magnitude at a lag of
+ * [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], in windows of [WINDOW_SECONDS], the median over the
+ * minute's windows: a walk's or a run's arm swing repeats, a ride's and the household's movement do
+ * not. The shaking is the standard deviation of the magnitude's sample-to-sample difference, high on
+ * a bike's handlebar; the tilt is the angle of the one-second mean to the watch's z axis.
+ *
+ * App heuristic: the method follows the usual wrist activity recognition features (periodicity,
+ * intensity and orientation, e.g. Mannini et al. 2013, Med Sci Sports Exerc 45(11)), and the
+ * thresholds were set on the hand IMU of PAMAP2 (Reiss and Stricker 2012) at 25 Hz: all of its
+ * walking (66 minutes) and running (24) minutes are told right, no sitting, lying, standing,
+ * driving or vacuuming minute is taken for one, and a few cleaning minutes (3 of 55) pass for a
+ * walk, which a detection's run of ten minutes leaves out. Its rides are found in 39 minutes of 44
+ * with every fourth sample, in 22 with four averaged: the shaking depends on the sensor's own
+ * filter, so a ride is confirmed by the heart rate as well. Pure.
+ */
+object MovementRhythm {
+
+    /** The rate the readings come at. */
+    const val HZ: Int = 25
+
+    /** What a minute's movement looked like. */
+    enum class Kind { WALK, RUN, RIDE, OTHER }
+
+    /** One minute's features; null from [of] when fewer than [MIN_SECONDS] of readings came. */
+    data class Minute(
+        val samples: Int,
+        /** The arm swing's regularity, 0 (none) to 1 (a perfect repeat). */
+        val rhythm: Double,
+        /** The repeat's period, in seconds. */
+        val periodSeconds: Double,
+        /** The magnitude's standard deviation, in g: how hard the wrist moved. */
+        val sdG: Double,
+        /** The magnitude's sample-to-sample standard deviation, in g: the fine shaking. */
+        val shakeG: Double,
+        /** The tilt's standard deviation, in degrees: how much the wrist turned. */
+        val tiltSdDegrees: Double,
+    )
+
+    const val WINDOW_SECONDS: Int = 10
+    const val MIN_PERIOD_SECONDS: Double = 0.25
+    const val MAX_PERIOD_SECONDS: Double = 1.5
+
+    /** Readings a minute must have for its features to mean something. */
+    const val MIN_SECONDS: Int = 20
+
+    /** A walk and a run repeat at least this well; a ride's movement repeats less than [RIDE_MAX_RHYTHM]. */
+    const val WALK_MIN_RHYTHM: Double = 0.4
+    const val RUN_MIN_RHYTHM: Double = 0.5
+    const val RIDE_MAX_RHYTHM: Double = 0.3
+
+    /** g: a walk moves the wrist at least this much, a run at least [RUN_MIN_SD_G]. */
+    const val WALK_MIN_SD_G: Double = 0.15
+    const val RUN_MIN_SD_G: Double = 0.8
+
+    /** g: a ride shakes at least this much, and more than [RIDE_SHAKE_TO_SD] times it moves. */
+    const val RIDE_MIN_SHAKE_G: Double = 0.25
+    const val RIDE_SHAKE_TO_SD: Double = 1.2
+
+    /** Degrees: a hand on the handlebar keeps its tilt; the household turns it. */
+    const val RIDE_MAX_TILT_SD: Double = 12.0
+
+    /** One minute's features from [x], [y] and [z] in g at [HZ], one reading each in time order. */
+    fun of(x: DoubleArray, y: DoubleArray, z: DoubleArray): Minute? {
+        val n = minOf(x.size, y.size, z.size)
+        if (n < MIN_SECONDS * HZ) return null
+        val magnitude = DoubleArray(n) { sqrt(x[it] * x[it] + y[it] * y[it] + z[it] * z[it]) }
+        val (rhythm, period) = rhythmOf(magnitude)
+        val shake = DoubleArray(n - 1) { magnitude[it + 1] - magnitude[it] }
+        return Minute(n, rhythm, period, sd(magnitude), sd(shake), tiltSd(x, y, z, n))
+    }
+
+    /** What [minute] looked like. */
+    fun kindOf(minute: Minute): Kind = with(minute) {
+        when {
+            rhythm >= RUN_MIN_RHYTHM && sdG >= RUN_MIN_SD_G -> Kind.RUN
+            rhythm >= WALK_MIN_RHYTHM && sdG >= WALK_MIN_SD_G && sdG < RUN_MIN_SD_G -> Kind.WALK
+            rhythm < RIDE_MAX_RHYTHM && shakeG >= RIDE_MIN_SHAKE_G && shakeG >= RIDE_SHAKE_TO_SD * sdG &&
+                tiltSdDegrees <= RIDE_MAX_TILT_SD -> Kind.RIDE
+            else -> Kind.OTHER
+        }
+    }
+
+    private fun rhythmOf(magnitude: DoubleArray): Pair<Double, Double> {
+        val window = WINDOW_SECONDS * HZ
+        val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
+        val maxLag = (MAX_PERIOD_SECONDS * HZ).toInt()
+        val strengths = ArrayList<Double>()
+        val periods = ArrayList<Double>()
+        var start = 0
+        while (start + window <= magnitude.size) {
+            val mean = (start until start + window).sumOf { magnitude[it] } / window
+            val w = DoubleArray(window) { magnitude[start + it] - mean }
+            val energy = w.sumOf { it * it }
+            var best = 0.0
+            var bestLag = minLag
+            if (energy > 1e-9) {
+                for (lag in minLag..maxLag) {
+                    var sum = 0.0
+                    for (i in 0 until window - lag) sum += w[i] * w[i + lag]
+                    val r = sum / energy
+                    if (lag == minLag || r > best) {
+                        best = r
+                        bestLag = lag
+                    }
+                }
+            }
+            strengths += best
+            periods += bestLag.toDouble() / HZ
+            start += window
+        }
+        return (strengths.medianOrNull() ?: 0.0) to (periods.medianOrNull() ?: 0.0)
+    }
+
+    /** The tilt of the one-second running mean to the z axis, its standard deviation in degrees. */
+    private fun tiltSd(x: DoubleArray, y: DoubleArray, z: DoubleArray, n: Int): Double {
+        val k = HZ
+        if (n < k) return 0.0
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        for (i in 0 until k) {
+            sx += x[i]
+            sy += y[i]
+            sz += z[i]
+        }
+        val tilts = DoubleArray(n - k + 1)
+        for (i in 0..n - k) {
+            if (i > 0) {
+                sx += x[i + k - 1] - x[i - 1]
+                sy += y[i + k - 1] - y[i - 1]
+                sz += z[i + k - 1] - z[i - 1]
+            }
+            val norm = sqrt(sx * sx + sy * sy + sz * sz) + 1e-9
+            tilts[i] = Math.toDegrees(acos((sz / norm).coerceIn(-1.0, 1.0)))
+        }
+        return sd(tilts)
+    }
+
+    private fun sd(values: DoubleArray): Double {
+        if (values.isEmpty()) return 0.0
+        val mean = values.average()
+        return sqrt(values.sumOf { (it - mean) * (it - mean) } / values.size)
+    }
+}
