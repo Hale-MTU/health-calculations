@@ -114,6 +114,19 @@ class RunningDynamicsTest {
     }
 
     @Test
+    fun `steps before the start count in no minute`() {
+        // The sensors run from thirty seconds before the workout's start: those steps are no part
+        // of it, so its first minute holds a minute's steps, not a minute and a half's.
+        val (accel, gyro) = Run().series(start - 30_000L)
+        val from = RunningDynamics.analyze(accel, gyro, start)
+        val first = from.single { it.minuteStart == Instant.ofEpochMilli(start) }
+
+        val whole = analyze(Run()).middle()
+        assertTrue("${first.steps} steps against ${whole.steps} in a whole minute", first.steps <= whole.steps)
+        assertTrue(from.none { it.minuteStart.toEpochMilli() < start })
+    }
+
+    @Test
     fun `without a gyroscope there is no swing and no side`() {
         val m = analyze(Run(withGyro = false)).middle()
         assertNull(m.swingDeg)

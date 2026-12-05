@@ -3,6 +3,7 @@ package tech.mmarca.healthcalculations.insights
 import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.floor
 import kotlin.math.sqrt
 import tech.mmarca.healthcalculations.signal.bandPass
 import tech.mmarca.healthcalculations.signal.findPeaks
@@ -106,7 +107,8 @@ object RunningDynamics {
             .map { p -> step(p, mag, vertical, swing, t0) }
         val withTimes = steps.zipWithNext { a, b -> b.copy(stepSeconds = (b.atMillis - a.atMillis) / 1000.0) }
         val all = listOfNotNull(steps.firstOrNull()) + withTimes
-        return all.groupBy { ((it.atMillis - startMillis) / MINUTE_MILLIS).toLong() }
+        // floor, not toLong: a step up to a minute before the start would round toward zero into minute 0.
+        return all.groupBy { floor((it.atMillis - startMillis) / MINUTE_MILLIS).toLong() }
             .filterKeys { it >= 0 }
             .mapNotNull { (minute, inMinute) ->
                 val from = startMillis + minute * MINUTE_MILLIS
