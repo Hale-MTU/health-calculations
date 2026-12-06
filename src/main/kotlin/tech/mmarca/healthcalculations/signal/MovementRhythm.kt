@@ -20,9 +20,13 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
  * thresholds were set on the hand IMU of PAMAP2 (Reiss and Stricker 2012) at 25 Hz: all of its
  * walking (66 minutes) and running (24) minutes are told right, no sitting, lying, standing,
  * driving or vacuuming minute is taken for one, and a few cleaning minutes (3 of 55) pass for a
- * walk, which a detection's run of ten minutes leaves out. Its rides are found in 39 minutes of 44
- * with every fourth sample, in 22 with four averaged: the shaking depends on the sensor's own
- * filter, so a ride is confirmed by the heart rate as well. Pure.
+ * walk, which a detection's run of ten minutes leaves out. Its rides are found in 39 minutes of 44.
+ * The ride's shaking was checked on HHAR's smartwatches as well (Stisen et al. 2015, two watch
+ * models on the wrist, resampled to 25 Hz): 62 of 68 biking minutes, all 68 walking minutes, and no
+ * minute of sitting or standing taken for anything; its stairs pass for a walk. Over both sets a few
+ * minutes of ironing (5) and Nordic walking (7) and one of sitting pass for a ride, which the app
+ * leaves out by asking a ride's heart rate and its minutes without steps too. The shaking depends on
+ * the sensor's own filter. Pure.
  */
 object MovementRhythm {
 
@@ -64,7 +68,7 @@ object MovementRhythm {
     const val RUN_MIN_SD_G: Double = 0.8
 
     /** g: a ride shakes at least this much, and more than [RIDE_SHAKE_TO_SD] times it moves. */
-    const val RIDE_MIN_SHAKE_G: Double = 0.25
+    const val RIDE_MIN_SHAKE_G: Double = 0.15
     const val RIDE_SHAKE_TO_SD: Double = 1.2
 
     /** Degrees: a hand on the handlebar keeps its tilt; the household turns it. */
