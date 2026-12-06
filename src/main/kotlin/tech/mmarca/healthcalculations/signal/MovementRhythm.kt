@@ -130,23 +130,27 @@ object MovementRhythm {
     internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double> {
         val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
         val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 1)
+        val r = correlations(magnitude, start, length, minLag, maxLag) ?: return 0.0 to minLag.toDouble() / HZ
+        var bestLag = minLag
+        for (lag in minLag..maxLag) if (r[lag - minLag] > r[bestLag - minLag]) bestLag = lag
+        return r[bestLag - minLag] to bestLag.toDouble() / HZ
+    }
+
+    /**
+     * The normalised autocorrelation of [magnitude] from [start] over [length] readings, about its
+     * mean, at each lag from [minLag] to [maxLag] (index 0 is [minLag]); null for a window without movement.
+     */
+    internal fun correlations(magnitude: DoubleArray, start: Int, length: Int, minLag: Int, maxLag: Int): DoubleArray? {
         val mean = (start until start + length).sumOf { magnitude[it] } / length
         val w = DoubleArray(length) { magnitude[start + it] - mean }
         val energy = w.sumOf { it * it }
-        var best = 0.0
-        var bestLag = minLag
-        if (energy > 1e-9) {
-            for (lag in minLag..maxLag) {
-                var sum = 0.0
-                for (i in 0 until length - lag) sum += w[i] * w[i + lag]
-                val r = sum / energy
-                if (lag == minLag || r > best) {
-                    best = r
-                    bestLag = lag
-                }
-            }
+        if (energy <= 1e-9) return null
+        return DoubleArray(maxLag - minLag + 1) { k ->
+            val lag = minLag + k
+            var sum = 0.0
+            for (i in 0 until length - lag) sum += w[i] * w[i + lag]
+            sum / energy
         }
-        return best to bestLag.toDouble() / HZ
     }
 
     /** The tilt of the one-second running mean to the z axis, its standard deviation in degrees. */
