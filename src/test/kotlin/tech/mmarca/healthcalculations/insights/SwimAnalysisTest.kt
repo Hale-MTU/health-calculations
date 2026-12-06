@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
 import org.junit.Test
+import tech.mmarca.healthcalculations.model.ExerciseSegment
 import tech.mmarca.healthcalculations.signal.MovementRhythm
 
 class SwimAnalysisTest {
@@ -68,5 +69,27 @@ class SwimAnalysisTest {
         assertThat(summary.mainStyle).isNull()
         assertThat(summary.meanSwolf).isNull()
         assertThat(summary.distanceMeters).isNull()
+    }
+
+    @Test
+    fun `lengths sent elsewhere give the same totals, the main style by time`() {
+        val lengths = listOf(
+            SwimLength(0.0, 30.0, SwimStyle.FREESTYLE, 16),
+            SwimLength(35.0, 65.0, SwimStyle.FREESTYLE, 18),
+            SwimLength(70.0, 140.0, SwimStyle.BREASTSTROKE, 12),
+        )
+        val summary = SwimSummary.of(lengths, 25.0)
+
+        assertThat(summary.strokes).isEqualTo(46)
+        assertThat(summary.distanceMeters).isEqualTo(75.0)
+        assertThat(summary.mainStyle).isEqualTo(SwimStyle.BREASTSTROKE)
+        assertThat(summary.meanSwolf).isWithin(1e-9).of((46.0 + 48.0 + 82.0) / 3)
+        assertThat(lengths.first().strokeRate).isWithin(1e-9).of(32.0)
+    }
+
+    @Test
+    fun `a style comes back from its Health Connect segment, and no other segment is one`() {
+        for (style in SwimStyle.entries) assertThat(SwimStyle.ofSegmentType(style.segmentType)).isEqualTo(style)
+        assertThat(SwimStyle.ofSegmentType(ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE)).isNull()
     }
 }

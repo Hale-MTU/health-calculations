@@ -11,6 +11,12 @@ enum class SwimStyle(val segmentType: Int) {
     BREASTSTROKE(ExerciseSegment.EXERCISE_SEGMENT_TYPE_SWIMMING_BREASTSTROKE),
     BACKSTROKE(ExerciseSegment.EXERCISE_SEGMENT_TYPE_SWIMMING_BACKSTROKE),
     BUTTERFLY(ExerciseSegment.EXERCISE_SEGMENT_TYPE_SWIMMING_BUTTERFLY),
+    ;
+
+    companion object {
+        /** The style of Health Connect's swimming segment [segmentType], null for any other segment. */
+        fun ofSegmentType(segmentType: Int): SwimStyle? = entries.firstOrNull { it.segmentType == segmentType }
+    }
 }
 
 /**
@@ -22,8 +28,8 @@ data class SwimLength(
     val endSeconds: Double,
     val style: SwimStyle,
     val strokes: Int,
-    /** Strokes a minute while swimming the length. */
-    val strokeRate: Double,
+    /** Strokes a minute while swimming the length; by default its strokes over its time. */
+    val strokeRate: Double = if (endSeconds > startSeconds) strokes * 60.0 / (endSeconds - startSeconds) else 0.0,
 ) {
     val seconds: Double get() = endSeconds - startSeconds
 
@@ -41,6 +47,20 @@ data class SwimSummary(
     val mainStyle: SwimStyle?,
 ) {
     val meanSwolf: Double? get() = lengths.takeIf { it.isNotEmpty() }?.map { it.swolf }?.average()
+
+    companion object {
+        /**
+         * The totals of [lengths], whoever found them: the watch after the swim, or the phone from the
+         * lengths the watch sent, so both give the same figures. The distance needs [poolLengthMeters].
+         */
+        fun of(lengths: List<SwimLength>, poolLengthMeters: Double? = null): SwimSummary = SwimSummary(
+            lengths = lengths,
+            strokes = lengths.sumOf { it.strokes },
+            swimmingSeconds = lengths.sumOf { it.seconds },
+            distanceMeters = poolLengthMeters?.let { it * lengths.size },
+            mainStyle = lengths.groupBy { it.style }.maxByOrNull { (_, l) -> l.sumOf { it.seconds } }?.key,
+        )
+    }
 }
 
 /**
@@ -82,15 +102,7 @@ object SwimAnalysis {
         val n = minOf(x.size, y.size, z.size)
         val magnitude = DoubleArray(n) { sqrt(x[it] * x[it] + y[it] * y[it] + z[it] * z[it]) }
         val lengths = stretches(magnitude).map { (from, to) -> length(x, y, z, magnitude, from, to) }
-        val swimming = lengths.sumOf { it.seconds }
-        val main = lengths.groupBy { it.style }.maxByOrNull { (_, l) -> l.sumOf { it.seconds } }?.key
-        return SwimSummary(
-            lengths = lengths,
-            strokes = lengths.sumOf { it.strokes },
-            swimmingSeconds = swimming,
-            distanceMeters = poolLengthMeters?.let { it * lengths.size },
-            mainStyle = main,
-        )
+        return SwimSummary.of(lengths, poolLengthMeters)
     }
 
     /** The stretches of strokes, as reading indices [from, to). */
