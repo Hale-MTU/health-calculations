@@ -155,6 +155,7 @@ class RunningDynamicsTest {
         assertEquals(240.0, summary.contactMs!!, 1e-9)
         assertNull(summary.impactAsymmetryPercent)
         assertNull(RunningDynamics.summarize(emptyList()))
+        assertNull(RunningDynamics.summarize(listOf(minute(0, 150.0, 240.0))))
     }
 
     private fun assertEquals(expected: Int, actual: Int, tolerance: Int) =
