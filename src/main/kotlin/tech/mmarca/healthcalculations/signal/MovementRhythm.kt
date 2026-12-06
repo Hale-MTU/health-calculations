@@ -110,33 +110,43 @@ object MovementRhythm {
 
     private fun rhythmOf(magnitude: DoubleArray): Pair<Double, Double> {
         val window = WINDOW_SECONDS * HZ
-        val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
-        val maxLag = (MAX_PERIOD_SECONDS * HZ).toInt()
         val strengths = ArrayList<Double>()
         val periods = ArrayList<Double>()
         var start = 0
         while (start + window <= magnitude.size) {
-            val mean = (start until start + window).sumOf { magnitude[it] } / window
-            val w = DoubleArray(window) { magnitude[start + it] - mean }
-            val energy = w.sumOf { it * it }
-            var best = 0.0
-            var bestLag = minLag
-            if (energy > 1e-9) {
-                for (lag in minLag..maxLag) {
-                    var sum = 0.0
-                    for (i in 0 until window - lag) sum += w[i] * w[i + lag]
-                    val r = sum / energy
-                    if (lag == minLag || r > best) {
-                        best = r
-                        bestLag = lag
-                    }
-                }
-            }
-            strengths += best
-            periods += bestLag.toDouble() / HZ
+            val (strength, period) = windowRhythm(magnitude, start, window)
+            strengths += strength
+            periods += period
             start += window
         }
         return (strengths.medianOrNull() ?: 0.0) to (periods.medianOrNull() ?: 0.0)
+    }
+
+    /**
+     * One window's rhythm: the highest normalised autocorrelation of [magnitude] from [start] over
+     * [length] readings, at a lag of [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], and that lag in
+     * seconds. 0 and the shortest lag for a window without movement.
+     */
+    internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double> {
+        val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
+        val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 1)
+        val mean = (start until start + length).sumOf { magnitude[it] } / length
+        val w = DoubleArray(length) { magnitude[start + it] - mean }
+        val energy = w.sumOf { it * it }
+        var best = 0.0
+        var bestLag = minLag
+        if (energy > 1e-9) {
+            for (lag in minLag..maxLag) {
+                var sum = 0.0
+                for (i in 0 until length - lag) sum += w[i] * w[i + lag]
+                val r = sum / energy
+                if (lag == minLag || r > best) {
+                    best = r
+                    bestLag = lag
+                }
+            }
+        }
+        return best to bestLag.toDouble() / HZ
     }
 
     /** The tilt of the one-second running mean to the z axis, its standard deviation in degrees. */

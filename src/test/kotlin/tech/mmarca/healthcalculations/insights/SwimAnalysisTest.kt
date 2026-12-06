@@ -1,0 +1,72 @@
+package tech.mmarca.healthcalculations.insights
+
+import com.google.common.truth.Truth.assertThat
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.random.Random
+import org.junit.Test
+import tech.mmarca.healthcalculations.signal.MovementRhythm
+
+class SwimAnalysisTest {
+
+    private val hz = MovementRhythm.HZ
+
+    /**
+     * A swim as a wrist sees it: lengths of [lengthSeconds] with a stroke every [period] seconds,
+     * gravity along [gravity], separated by [glideSeconds] of a still wrist at the wall.
+     */
+    private fun swim(
+        lengths: Int,
+        gravity: Triple<Double, Double, Double>,
+        amplitude: Double = 0.8,
+        period: Double = 2.0,
+        lengthSeconds: Int = 30,
+        glideSeconds: Int = 5,
+    ): Triple<DoubleArray, DoubleArray, DoubleArray> {
+        val random = Random(7)
+        val x = ArrayList<Double>(); val y = ArrayList<Double>(); val z = ArrayList<Double>()
+        repeat(lengths) { l ->
+            if (l > 0) repeat(glideSeconds * hz) { x += gravity.first; y += gravity.second; z += gravity.third }
+            repeat(lengthSeconds * hz) { i ->
+                val swing = 1.0 + amplitude * sin(2 * PI * i / (period * hz)) + 0.02 * random.nextDouble(-1.0, 1.0)
+                x += gravity.first * swing; y += gravity.second * swing; z += gravity.third * swing
+            }
+        }
+        return Triple(x.toDoubleArray(), y.toDoubleArray(), z.toDoubleArray())
+    }
+
+    private fun analyse(axes: Triple<DoubleArray, DoubleArray, DoubleArray>, pool: Double? = null) =
+        SwimAnalysis.analyse(axes.first, axes.second, axes.third, pool)
+
+    @Test
+    fun `each stretch of strokes between still glides is a length, with its strokes and rate`() {
+        val summary = analyse(swim(4, Triple(-0.9, 0.1, 0.4)), pool = 25.0)
+        assertThat(summary.lengths).hasSize(4)
+        assertThat(summary.distanceMeters).isEqualTo(100.0)
+        val first = summary.lengths.first()
+        assertThat(first.strokeRate).isWithin(1.0).of(30.0)
+        assertThat(first.strokes).isIn(14..16)
+        assertThat(summary.mainStyle).isEqualTo(SwimStyle.FREESTYLE)
+    }
+
+    @Test
+    fun `the forearm's gravity tells breaststroke and backstroke, on either wrist`() {
+        assertThat(analyse(swim(2, Triple(-0.25, -0.5, 0.8), amplitude = 0.6)).mainStyle).isEqualTo(SwimStyle.BREASTSTROKE)
+        assertThat(analyse(swim(2, Triple(-0.3, -0.9, -0.1))).mainStyle).isEqualTo(SwimStyle.BACKSTROKE)
+        assertThat(analyse(swim(2, Triple(0.3, 0.9, -0.1))).mainStyle).isEqualTo(SwimStyle.BACKSTROKE)
+    }
+
+    @Test
+    fun `the hardest stroke along the forearm is butterfly`() {
+        assertThat(analyse(swim(2, Triple(-0.9, 0.1, 0.3), amplitude = 1.6, period = 1.8)).mainStyle).isEqualTo(SwimStyle.BUTTERFLY)
+    }
+
+    @Test
+    fun `a short burst is no length, and no swim gives no distance`() {
+        val summary = analyse(swim(1, Triple(-0.9, 0.1, 0.4), lengthSeconds = 8))
+        assertThat(summary.lengths).isEmpty()
+        assertThat(summary.mainStyle).isNull()
+        assertThat(summary.meanSwolf).isNull()
+        assertThat(summary.distanceMeters).isNull()
+    }
+}
