@@ -71,4 +71,15 @@ class MovementRhythmTest {
         val few = DoubleArray(MovementRhythm.MIN_SECONDS * MovementRhythm.HZ - 1) { 1.0 }
         assertThat(MovementRhythm.of(few, few, few)).isNull()
     }
+
+    @Test
+    fun `a slow stroke that turns the wrist is a swim, never a walk`() {
+        val hz = 1 / 2.2
+        val x = DoubleArray(n) { 0.6 * sin(2 * PI * hz * it / MovementRhythm.HZ) }
+        val y = DoubleArray(n) { 0.0 }
+        val z = DoubleArray(n) { 1.0 + 0.8 * sin(2 * PI * hz * it / MovementRhythm.HZ) }
+        val minute = MovementRhythm.of(x, y, z)!!
+        assertThat(minute.periodSeconds).isWithin(0.2).of(2.2)
+        assertThat(MovementRhythm.kindOf(minute)).isEqualTo(Kind.SWIM)
+    }
 }

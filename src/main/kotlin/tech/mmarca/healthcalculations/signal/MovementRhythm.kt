@@ -7,12 +7,13 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
 /**
  * What a wrist did in one minute, from its accelerometer at [HZ]: how rhythmic the movement was,
  * at what period, how strong, how much fine shaking it carried and how steady the wrist's tilt
- * stayed; and from those whether it looked like a walk, a run or a ride ([kindOf]).
+ * stayed; and from those whether it looked like a walk, a run, a ride or a swim ([kindOf]).
  *
  * The rhythm is the highest normalised autocorrelation of the acceleration's magnitude at a lag of
  * [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], in windows of [WINDOW_SECONDS], the median over the
  * minute's windows: a walk's or a run's arm swing repeats, a ride's and the household's movement do
- * not. The shaking is the standard deviation of the magnitude's sample-to-sample difference, high on
+ * not. A swim's stroke repeats too, slower than any step (about two seconds) and with the wrist
+ * turning through it. The shaking is the standard deviation of the magnitude's sample-to-sample difference, high on
  * a bike's handlebar; the tilt is the angle of the one-second mean to the watch's z axis.
  *
  * App heuristic: the method follows the usual wrist activity recognition features (periodicity,
@@ -26,7 +27,10 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
  * minute of sitting or standing taken for anything; its stairs pass for a walk. Over both sets a few
  * minutes of ironing (5) and Nordic walking (7) and one of sitting pass for a ride, which the app
  * leaves out by asking a ride's heart rate and its minutes without steps too. The shaking depends on
- * the sensor's own filter. Pure.
+ * the sensor's own filter. The swim was set on the smartwatch recordings of Brunner and colleagues
+ * (ISWC 2019, 40 swimmers in a pool, resampled to 25 Hz): 954 of its 1004 swimming minutes are told
+ * as a swim, and none of the land minutes of PAMAP2 and HHAR is; of its 133 minutes resting at the
+ * pool's edge one passes for a swim. Pure.
  */
 object MovementRhythm {
 
@@ -34,7 +38,7 @@ object MovementRhythm {
     const val HZ: Int = 25
 
     /** What a minute's movement looked like. */
-    enum class Kind { WALK, RUN, RIDE, OTHER }
+    enum class Kind { WALK, RUN, RIDE, SWIM, OTHER }
 
     /** One minute's features; null from [of] when fewer than [MIN_SECONDS] of readings came. */
     data class Minute(
@@ -53,7 +57,7 @@ object MovementRhythm {
 
     const val WINDOW_SECONDS: Int = 10
     const val MIN_PERIOD_SECONDS: Double = 0.25
-    const val MAX_PERIOD_SECONDS: Double = 1.5
+    const val MAX_PERIOD_SECONDS: Double = 3.0
 
     /** Readings a minute must have for its features to mean something. */
     const val MIN_SECONDS: Int = 20
@@ -74,6 +78,13 @@ object MovementRhythm {
     /** Degrees: a hand on the handlebar keeps its tilt; the household turns it. */
     const val RIDE_MAX_TILT_SD: Double = 12.0
 
+    /** A swim's stroke repeats at least this well, at least this slowly, this hard and with the wrist turning. */
+    const val SWIM_MIN_RHYTHM: Double = 0.3
+    const val SWIM_MIN_PERIOD_SECONDS: Double = 1.5
+    const val SWIM_MIN_SD_G: Double = 0.25
+    const val SWIM_MAX_SD_G: Double = 1.2
+    const val SWIM_MIN_TILT_SD: Double = 8.0
+
     /** One minute's features from [x], [y] and [z] in g at [HZ], one reading each in time order. */
     fun of(x: DoubleArray, y: DoubleArray, z: DoubleArray): Minute? {
         val n = minOf(x.size, y.size, z.size)
@@ -87,6 +98,8 @@ object MovementRhythm {
     /** What [minute] looked like. */
     fun kindOf(minute: Minute): Kind = with(minute) {
         when {
+            rhythm >= SWIM_MIN_RHYTHM && periodSeconds >= SWIM_MIN_PERIOD_SECONDS && sdG >= SWIM_MIN_SD_G &&
+                sdG < SWIM_MAX_SD_G && tiltSdDegrees >= SWIM_MIN_TILT_SD -> Kind.SWIM
             rhythm >= RUN_MIN_RHYTHM && sdG >= RUN_MIN_SD_G -> Kind.RUN
             rhythm >= WALK_MIN_RHYTHM && sdG >= WALK_MIN_SD_G && sdG < RUN_MIN_SD_G -> Kind.WALK
             rhythm < RIDE_MAX_RHYTHM && shakeG >= RIDE_MIN_SHAKE_G && shakeG >= RIDE_SHAKE_TO_SD * sdG &&
