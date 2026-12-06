@@ -113,35 +113,44 @@ object MovementRhythm {
 
     private fun rhythmOf(magnitude: DoubleArray): Pair<Double, Double> {
         val window = WINDOW_SECONDS * HZ
-        val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
-        val maxLag = (MAX_PERIOD_SECONDS * HZ).toInt()
         val strengths = ArrayList<Double>()
         val periods = ArrayList<Double>()
         var start = 0
         while (start + window <= magnitude.size) {
-            val mean = (start until start + window).sumOf { magnitude[it] } / window
-            val w = DoubleArray(window) { magnitude[start + it] - mean }
-            val energy = w.sumOf { it * it }
-            var best = 0.0
-            var bestLag = 0
-            if (energy > 1e-9) {
-                // One lag either side of the range, so a peak at its ends is told from a slope.
-                val r = DoubleArray(maxLag + 2) { lag ->
-                    if (lag < minLag - 1) 0.0 else (0 until window - lag).sumOf { w[it] * w[it + lag] } / energy
-                }
-                for (lag in minLag..maxLag) {
-                    if (r[lag] > best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) {
-                        best = r[lag]
-                        bestLag = lag
-                    }
-                }
-            }
-            strengths += best
+            val (strength, period) = windowRhythm(magnitude, start, window)
+            strengths += strength
             // A window without a peak has no period to give.
-            if (bestLag > 0) periods += bestLag.toDouble() / HZ
+            if (period != null) periods += period
             start += window
         }
         return (strengths.medianOrNull() ?: 0.0) to (periods.medianOrNull() ?: 0.0)
+    }
+
+    /**
+     * One window's rhythm: the highest peak of the normalised autocorrelation of [magnitude] from
+     * [start] over [length] readings, at a lag of [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], and
+     * that lag in seconds. 0 and no period for a window without movement or without a peak in range.
+     */
+    internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double?> {
+        val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
+        val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 2)
+        val mean = (start until start + length).sumOf { magnitude[it] } / length
+        val w = DoubleArray(length) { magnitude[start + it] - mean }
+        val energy = w.sumOf { it * it }
+        if (energy <= 1e-9 || maxLag < minLag) return 0.0 to null
+        // One lag either side of the range, so a peak at its ends is told from a slope.
+        val r = DoubleArray(maxLag + 2) { lag ->
+            if (lag < minLag - 1) 0.0 else (0 until length - lag).sumOf { w[it] * w[it + lag] } / energy
+        }
+        var best = 0.0
+        var bestLag = 0
+        for (lag in minLag..maxLag) {
+            if (r[lag] > best && r[lag] >= r[lag - 1] && r[lag] >= r[lag + 1]) {
+                best = r[lag]
+                bestLag = lag
+            }
+        }
+        return best to bestLag.takeIf { it > 0 }?.let { it.toDouble() / HZ }
     }
 
     /** The tilt of the one-second running mean to the z axis, its standard deviation in degrees. */
