@@ -16,7 +16,7 @@ import java.util.Base64
  * Each heart rate feature is ranked within the night, so the trees read "high for this night",
  * not a pulse in beats per minute: that is what carries a model across people and devices.
  * Checked against Samsung Health's stages on one wearer's Galaxy Watch nights (Cohen's kappa
- * 0.48 with movement over 3 held-out nights, 0.39 heart rate only over 23, against 0.28-0.30 for the rules).
+ * 0.48 with movement over 3 held-out nights, 0.40 heart rate only over 28, against 0.28-0.30 for the rules).
  * The thresholds below (when a night counts as having movement or a pulse) are app heuristics.
  */
 object SleepStageModel {
