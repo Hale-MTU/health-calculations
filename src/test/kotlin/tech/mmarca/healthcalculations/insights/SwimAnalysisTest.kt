@@ -45,7 +45,7 @@ class SwimAnalysisTest {
         assertThat(summary.lengths).hasSize(4)
         assertThat(summary.distanceMeters).isEqualTo(100.0)
         val first = summary.lengths.first()
-        assertThat(first.strokeRate).isWithin(1.0).of(30.0)
+        assertThat(first.strokeRate!!).isWithin(1.0).of(30.0)
         assertThat(first.strokes).isIn(14..16)
         assertThat(summary.mainStyle).isEqualTo(SwimStyle.FREESTYLE)
     }
@@ -72,6 +72,31 @@ class SwimAnalysisTest {
     }
 
     @Test
+    fun `a pool length with no length swum gives no distance, not zero`() {
+        assertThat(analyse(swim(1, Triple(-0.9, 0.1, 0.4), lengthSeconds = 8), pool = 25.0).distanceMeters).isNull()
+    }
+
+    @Test
+    fun `a slow stroke is counted at its own period`() {
+        // 2.6 s a stroke over 30 s: 11 strokes, not the 125 a 0.24 s lag would give.
+        val first = analyse(swim(2, Triple(-0.9, 0.1, 0.4), period = 2.6)).lengths.first()
+        assertThat(first.strokes).isIn(10..13)
+    }
+
+    @Test
+    fun `a length without a stroke count has no rate and no swolf, and the totals leave it out`() {
+        val lengths = listOf(SwimLength(0.0, 30.0, SwimStyle.FREESTYLE, 16), SwimLength(35.0, 65.0, SwimStyle.FREESTYLE, null))
+        val summary = SwimSummary.of(lengths, 25.0)
+
+        assertThat(lengths[1].strokeRate).isNull()
+        assertThat(lengths[1].swolf).isNull()
+        assertThat(summary.strokes).isEqualTo(16)
+        assertThat(summary.meanSwolf).isWithin(1e-9).of(46.0)
+        assertThat(summary.distanceMeters).isEqualTo(50.0)
+        assertThat(SwimSummary.of(listOf(lengths[1])).strokes).isNull()
+    }
+
+    @Test
     fun `lengths sent elsewhere give the same totals, the main style by time`() {
         val lengths = listOf(
             SwimLength(0.0, 30.0, SwimStyle.FREESTYLE, 16),
@@ -84,7 +109,7 @@ class SwimAnalysisTest {
         assertThat(summary.distanceMeters).isEqualTo(75.0)
         assertThat(summary.mainStyle).isEqualTo(SwimStyle.BREASTSTROKE)
         assertThat(summary.meanSwolf).isWithin(1e-9).of((46.0 + 48.0 + 82.0) / 3)
-        assertThat(lengths.first().strokeRate).isWithin(1e-9).of(32.0)
+        assertThat(lengths.first().strokeRate!!).isWithin(1e-9).of(32.0)
     }
 
     @Test

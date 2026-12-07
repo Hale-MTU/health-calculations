@@ -9,9 +9,10 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
  * at what period, how strong, how much fine shaking it carried and how steady the wrist's tilt
  * stayed; and from those whether it looked like a walk, a run, a ride or a swim ([kindOf]).
  *
- * The rhythm is the highest normalised autocorrelation of the acceleration's magnitude at a lag of
- * [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], in windows of [WINDOW_SECONDS], the median over the
- * minute's windows: a walk's or a run's arm swing repeats, a ride's and the household's movement do
+ * The rhythm is the highest peak of the normalised autocorrelation of the acceleration's magnitude
+ * at a lag of [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], in windows of [WINDOW_SECONDS], the
+ * median over the minute's windows; a window with no peak in that range has none (0). Only a peak
+ * counts: a slow, smooth movement correlates most at the shortest lag, which is no period of it. a walk's or a run's arm swing repeats, a ride's and the household's movement do
  * not. A swim's stroke repeats too, slower than any step (about two seconds) and with the wrist
  * turning through it. The shaking is the standard deviation of the magnitude's sample-to-sample difference, high on
  * a bike's handlebar; the tilt is the angle of the one-second mean to the watch's z axis.
@@ -30,7 +31,9 @@ import tech.mmarca.healthcalculations.stats.medianOrNull
  * the sensor's own filter. The swim was set on the smartwatch recordings of Brunner and colleagues
  * (ISWC 2019, 40 swimmers in a pool, resampled to 25 Hz): 954 of its 1004 swimming minutes are told
  * as a swim, and none of the land minutes of PAMAP2 and HHAR is; of its 133 minutes resting at the
- * pool's edge one passes for a swim. Pure.
+ * pool's edge one passes for a swim. These counts were taken while the search still took the
+ * highest value at any lag, peak or not; the change reads a slow stroke at its own period and a
+ * slow sway as no rhythm, and was not run over the recordings again. Pure.
  */
 object MovementRhythm {
 
@@ -116,24 +119,34 @@ object MovementRhythm {
         while (start + window <= magnitude.size) {
             val (strength, period) = windowRhythm(magnitude, start, window)
             strengths += strength
-            periods += period
+            // A window without a peak has no period to give.
+            if (period != null) periods += period
             start += window
         }
         return (strengths.medianOrNull() ?: 0.0) to (periods.medianOrNull() ?: 0.0)
     }
 
     /**
-     * One window's rhythm: the highest normalised autocorrelation of [magnitude] from [start] over
-     * [length] readings, at a lag of [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], and that lag in
-     * seconds. 0 and the shortest lag for a window without movement.
+     * One window's rhythm: the highest peak of the normalised autocorrelation of [magnitude] from
+     * [start] over [length] readings, at a lag of [MIN_PERIOD_SECONDS] to [MAX_PERIOD_SECONDS], and
+     * that lag in seconds. 0 and no period for a window without movement or without a peak in range.
      */
-    internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double> {
+    internal fun windowRhythm(magnitude: DoubleArray, start: Int, length: Int): Pair<Double, Double?> {
         val minLag = (MIN_PERIOD_SECONDS * HZ).toInt()
-        val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 1)
-        val r = correlations(magnitude, start, length, minLag, maxLag) ?: return 0.0 to minLag.toDouble() / HZ
-        var bestLag = minLag
-        for (lag in minLag..maxLag) if (r[lag - minLag] > r[bestLag - minLag]) bestLag = lag
-        return r[bestLag - minLag] to bestLag.toDouble() / HZ
+        val maxLag = minOf((MAX_PERIOD_SECONDS * HZ).toInt(), length - 2)
+        if (maxLag < minLag) return 0.0 to null
+        // One lag either side of the range, so a peak at its ends is told from a slope: r[i] is lag minLag - 1 + i.
+        val r = correlations(magnitude, start, length, minLag - 1, maxLag + 1) ?: return 0.0 to null
+        var best = 0.0
+        var bestLag = 0
+        for (lag in minLag..maxLag) {
+            val i = lag - minLag + 1
+            if (r[i] > best && r[i] >= r[i - 1] && r[i] >= r[i + 1]) {
+                best = r[i]
+                bestLag = lag
+            }
+        }
+        return best to bestLag.takeIf { it > 0 }?.let { it.toDouble() / HZ }
     }
 
     /**
@@ -147,9 +160,7 @@ object MovementRhythm {
         if (energy <= 1e-9) return null
         return DoubleArray(maxLag - minLag + 1) { k ->
             val lag = minLag + k
-            var sum = 0.0
-            for (i in 0 until length - lag) sum += w[i] * w[i + lag]
-            sum / energy
+            (0 until length - lag).sumOf { w[it] * w[it + lag] } / energy
         }
     }
 

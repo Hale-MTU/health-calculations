@@ -21,32 +21,35 @@ enum class SwimStyle(val segmentType: Int) {
 
 /**
  * One length of a pool swim: when it began and ended, in seconds from the recording's start, its
- * stroke, and the strokes of the arm that wears the watch (a stroke cycle, as a watch counts them).
+ * stroke, and the strokes of the arm that wears the watch (a stroke cycle, as a watch counts them);
+ * null strokes when the length showed no stroke rhythm to count by.
  */
 data class SwimLength(
     val startSeconds: Double,
     val endSeconds: Double,
     val style: SwimStyle,
-    val strokes: Int,
-    /** Strokes a minute while swimming the length; by default its strokes over its time. */
-    val strokeRate: Double = if (endSeconds > startSeconds) strokes * 60.0 / (endSeconds - startSeconds) else 0.0,
+    val strokes: Int?,
 ) {
     val seconds: Double get() = endSeconds - startSeconds
 
+    /** Strokes a minute while swimming the length, its strokes over its time: the same wherever the length is read. */
+    val strokeRate: Double? get() = strokes?.takeIf { seconds > 0 }?.let { it * 60.0 / seconds }
+
     /** Seconds plus strokes, the usual efficiency figure; lower is better at the same pool length. */
-    val swolf: Int get() = (seconds + strokes).toInt()
+    val swolf: Int? get() = strokes?.let { (seconds + it).toInt() }
 }
 
-/** A pool swim's lengths and its totals; [distanceMeters] only with a pool length. */
+/** A pool swim's lengths and its totals; [distanceMeters] only with a pool length and a length swum. */
 data class SwimSummary(
     val lengths: List<SwimLength>,
-    val strokes: Int,
+    /** The strokes of the lengths that have a count; null when none has. */
+    val strokes: Int?,
     val swimmingSeconds: Double,
     val distanceMeters: Double?,
     /** The style most of the swimming time was in, null without a length. */
     val mainStyle: SwimStyle?,
 ) {
-    val meanSwolf: Double? get() = lengths.takeIf { it.isNotEmpty() }?.map { it.swolf }?.average()
+    val meanSwolf: Double? get() = lengths.mapNotNull { it.swolf }.takeIf { it.isNotEmpty() }?.average()
 
     companion object {
         /**
@@ -55,9 +58,9 @@ data class SwimSummary(
          */
         fun of(lengths: List<SwimLength>, poolLengthMeters: Double? = null): SwimSummary = SwimSummary(
             lengths = lengths,
-            strokes = lengths.sumOf { it.strokes },
+            strokes = lengths.mapNotNull { it.strokes }.takeIf { it.isNotEmpty() }?.sum(),
             swimmingSeconds = lengths.sumOf { it.seconds },
-            distanceMeters = poolLengthMeters?.let { it * lengths.size },
+            distanceMeters = poolLengthMeters?.takeIf { lengths.isNotEmpty() }?.let { it * lengths.size },
             mainStyle = lengths.groupBy { it.style }.maxByOrNull { (_, l) -> l.sumOf { it.seconds } }?.key,
         )
     }
@@ -132,26 +135,28 @@ object SwimAnalysis {
 
     private fun length(x: DoubleArray, y: DoubleArray, z: DoubleArray, magnitude: DoubleArray, from: Int, to: Int): SwimLength {
         val periods = ArrayList<Double>()
-        val votes = HashMap<SwimStyle, Int>()
+        val votes = IntArray(SwimStyle.entries.size)
+        var windows = 0
         var start = from
         while (start + STYLE_WINDOW <= to) {
-            periods += MovementRhythm.windowRhythm(magnitude, start, STYLE_WINDOW).second
-            val style = styleOf(x, y, z, magnitude, start, start + STYLE_WINDOW)
-            votes[style] = (votes[style] ?: 0) + 1
+            MovementRhythm.windowRhythm(magnitude, start, STYLE_WINDOW).second?.let(periods::add)
+            votes[styleOf(x, y, z, magnitude, start, start + STYLE_WINDOW).ordinal]++
+            windows++
             start += STYLE_WINDOW / 2
         }
-        if (periods.isEmpty()) {
-            periods += MovementRhythm.windowRhythm(magnitude, from, to - from).second
-            votes[styleOf(x, y, z, magnitude, from, to)] = 1
+        if (windows == 0) {
+            MovementRhythm.windowRhythm(magnitude, from, to - from).second?.let(periods::add)
+            votes[styleOf(x, y, z, magnitude, from, to).ordinal]++
         }
-        val period = periods.sorted()[periods.size / 2]
+        // No window with a stroke rhythm: the strokes are not known, rather than counted at a period no window had.
+        val period = periods.sorted().getOrNull(periods.size / 2)
         val seconds = (to - from).toDouble() / MovementRhythm.HZ
         return SwimLength(
             startSeconds = from.toDouble() / MovementRhythm.HZ,
             endSeconds = to.toDouble() / MovementRhythm.HZ,
-            style = votes.maxBy { it.value }.key,
-            strokes = (seconds / period).toInt(),
-            strokeRate = 60.0 / period,
+            // A tie goes to the earlier style, freestyle first: the same every run.
+            style = SwimStyle.entries.maxBy { votes[it.ordinal] },
+            strokes = period?.let { (seconds / it).toInt() },
         )
     }
 

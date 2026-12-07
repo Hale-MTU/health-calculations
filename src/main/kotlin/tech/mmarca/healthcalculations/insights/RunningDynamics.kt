@@ -42,7 +42,7 @@ data class DynamicsMinute(
     val stepTimeCvPercent: Double,
     /** Estimated ground contact per step, median; null when too few steps gave an estimate. */
     val contactMs: Double?,
-    /** Step time minus contact, median; null with [contactMs]. */
+    /** Step time minus contact, median, never below zero (an overlong contact estimate leaves none); null with [contactMs]. */
     val flightMs: Double?,
     /** The acceleration's magnitude at impact, median, in g (9.81 m/s²). */
     val impactG: Double,
@@ -117,9 +117,9 @@ object RunningDynamics {
             .sortedBy { it.minuteStart }
     }
 
-    /** The step-weighted means of [minutes]; null for none. */
+    /** The step-weighted means of [minutes]; null for none, or for minutes without a step. */
     fun summarize(minutes: List<DynamicsMinute>): DynamicsSummary? {
-        if (minutes.isEmpty()) return null
+        if (minutes.sumOf { it.steps } <= 0) return null
         fun weighted(value: (DynamicsMinute) -> Double?): Double? {
             val known = minutes.mapNotNull { m -> value(m)?.let { it to m.steps } }
             val weight = known.sumOf { it.second }
@@ -232,7 +232,8 @@ object RunningDynamics {
         val mean = times.average()
         val sd = sqrt(times.sumOf { (it - mean) * (it - mean) } / times.size)
         val contact = steps.mapNotNull { it.contactMs }.takeIf { it.size >= MIN_STEPS_PER_MINUTE / 2 }?.medianOrNull()
-        val flight = steps.mapNotNull { s -> s.contactMs?.let { c -> s.stepSeconds?.takeIf { it in MIN_STEP_SECONDS..MAX_STEP_SECONDS }?.let { it * 1000 - c } } }
+        // Contact and step time are estimated apart, so a long contact can pass a short step: no flight then, not a negative one.
+        val flight = steps.mapNotNull { s -> s.contactMs?.let { c -> s.stepSeconds?.takeIf { it in MIN_STEP_SECONDS..MAX_STEP_SECONDS }?.let { (it * 1000 - c).coerceAtLeast(0.0) } } }
             .takeIf { contact != null && it.size >= MIN_STEPS_PER_MINUTE / 2 }?.medianOrNull()
         val left = steps.filter { it.side > 0 }
         val right = steps.filter { it.side < 0 }

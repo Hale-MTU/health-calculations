@@ -73,6 +73,23 @@ class MovementRhythmTest {
     }
 
     @Test
+    fun `a slower stroke still reads at its own period, not the shortest lag`() {
+        // A smooth repeat of 2.6 s correlates more at 0.24 s than at 2.6 s: only a peak is a period.
+        val hz = 1 / 2.6
+        val x = DoubleArray(n) { 0.6 * sin(2 * PI * hz * it / MovementRhythm.HZ) }
+        val y = DoubleArray(n) { 0.0 }
+        val z = DoubleArray(n) { 1.0 + 0.8 * sin(2 * PI * hz * it / MovementRhythm.HZ) }
+        val minute = MovementRhythm.of(x, y, z)!!
+        assertThat(minute.periodSeconds).isWithin(0.2).of(2.6)
+        assertThat(MovementRhythm.kindOf(minute)).isEqualTo(Kind.SWIM)
+    }
+
+    @Test
+    fun `a sway slower than any period has no rhythm, so it is no walk`() {
+        assertThat(kind(swing(0.3, 0.3))).isNotEqualTo(Kind.WALK)
+    }
+
+    @Test
     fun `a slow stroke that turns the wrist is a swim, never a walk`() {
         val hz = 1 / 2.2
         val x = DoubleArray(n) { 0.6 * sin(2 * PI * hz * it / MovementRhythm.HZ) }
