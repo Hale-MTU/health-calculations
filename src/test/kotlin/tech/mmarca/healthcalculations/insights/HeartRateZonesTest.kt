@@ -124,9 +124,15 @@ class HeartRateZoneBasisTest {
     }
 
     @Test
-    fun `a night's resting rate does not move the zones`() {
+    fun `a measured night's resting rate stands in for one not entered`() {
         val profile = BodyProfile(birthYear = 1990)
-        assertNull(HeartRateZoneBasis.of(profile, today, nightRestingBpm = 52)?.restingBpm)
+        assertEquals(52, HeartRateZoneBasis.of(profile, today, nightRestingBpm = 52)?.restingBpm)
+    }
+
+    @Test
+    fun `an entered resting rate wins over a measured one`() {
+        val profile = BodyProfile(birthYear = 1990, restingHeartRateBpm = 58)
+        assertEquals(58, HeartRateZoneBasis.of(profile, today, nightRestingBpm = 52)?.restingBpm)
     }
 
     @Test

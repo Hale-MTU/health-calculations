@@ -35,6 +35,9 @@ Do not break these without an explicit decision.
 - **The ratchets hold.** `FileSizeRatchetTest` stops a file passing 800 lines (with a ceiling
   list) and `FunctionLengthRatchetTest` stops a new function passing 150. When one fails, fix
   the code, not the test.
+- **Tests test the library's code, and only that.** No test, CI job or script check reads the
+  docs, `AGENTS.md` or any other Markdown, compares them with the code, or fails on a link;
+  never add one. Fix a doc by hand in the commit that changes what it says.
 
 ## Rules
 

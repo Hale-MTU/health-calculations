@@ -13,8 +13,8 @@ take the same code, and its tests run on a plain JVM.
 
 | Package | What |
 | --- | --- |
-| `insights` | The calculations: workout and walking energy (Keytel, Compendium METs, ACSM), basal metabolic rate (Mifflin-St Jeor), maximum heart rate, cardio load and a workout's TRIMP, intensity minutes, heart rate recovery, VO2max from a route, splits and route elevation, bioimpedance body composition, sleep score, Body Energy, daily readiness, physiological stress, caffeine, baselines and comparisons, and the watch's sleep, nap and resting heart rate estimators |
-| `signal` | The Wear OS watch's raw sensors: beats from the PPG, RMSSD, respiratory rate, the accelerometer's per-minute features, an ECG trace's heart rate and rhythm description |
+| `insights` | The calculations: workout and walking energy (Keytel, Compendium METs, ACSM), basal metabolic rate (Mifflin-St Jeor), maximum heart rate, cardio load and a workout's TRIMP, intensity minutes, heart rate recovery, VO2max from a route, splits and route elevation, bioimpedance body composition, sleep score, Body Energy, daily readiness, physiological stress, caffeine, baselines and comparisons, the watch's sleep, nap and resting heart rate estimators, a run's dynamics from the wrist's motion sensors, a run's analysis (cadence, stride, grade-adjusted pace, estimated power, halves and decoupling), and a pool swim's lengths, strokes and style from the wrist |
+| `signal` | The Wear OS watch's raw sensors: beats from the PPG, RMSSD, respiratory rate, the accelerometer's per-minute features, the zero-phase filters and peak search the motion sensors go through, a minute's movement rhythm and whether it was a walk, a run, a ride or a swim, and an ECG trace's heart rate and rhythm description |
 | `cycle` | Cycle estimates, phases, ovulation markers, temperature shifts, nightly vitals |
 | `model` | The inputs and results the calculations read and return: exercise sessions, heart rate and HRV samples, sleep sessions and stages, vitals, cycle records, the day's signals for readiness |
 | `preferences` | The settings a calculation reads: the body profile, the sleep window, the Body Energy calibration |
@@ -80,4 +80,4 @@ OpenWatch. See [LICENSE](LICENSE). An app that includes the library is a work ba
 
 ## Wiki
 
-The [wiki](https://github.com/Hale-MTU/health-calculations/wiki) mirrors this repository's Markdown on every push to `main` (`.github/workflows/wiki.yml`, `scripts/sync-wiki.py`, the same script as in OpenVitals, OpenWatch, OpenLink and OpenBridge). Edit the files here; the wiki is overwritten. `python3 scripts/sync-wiki.py --repo Hale-MTU/health-calculations --check` fails on a relative link to a file that does not exist, and runs in the verify workflow.
+The [wiki](https://github.com/Hale-MTU/health-calculations/wiki) mirrors this repository's Markdown on every push to `main` (`.github/workflows/wiki.yml`, `scripts/sync-wiki.py`, the same script as in OpenVitals, OpenWatch, OpenLink and OpenBridge). Edit the files here; the wiki is overwritten.

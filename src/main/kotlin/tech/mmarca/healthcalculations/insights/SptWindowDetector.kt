@@ -1,6 +1,7 @@
 package tech.mmarca.healthcalculations.insights
 
 import kotlin.math.sqrt
+import tech.mmarca.healthcalculations.model.SleepMinuteKind
 
 /**
  * Finds the night's sleep period time window on the grid before any minute
@@ -57,6 +58,8 @@ object SptWindowDetector {
         val heartRateQuantile: Float = 0.40f,
         val heartRateMedianHalf: Int = 2,
         val heartRateMinSequenceMinutes: Int = 20,
+        /** The longest stretch between two pulse samples that is drawn as a line, when no window was found without. */
+        val heartRateFillMinutes: Int = 30,
         val heartRateGapMergeMinutes: Int = 90,
         /**
          * Whether the heart rate window may tighten the angle window's end.
@@ -68,11 +71,78 @@ object SptWindowDetector {
         val useHeartRateWindow: Boolean = false,
         /** Below this overlap with the angle window the heart rate window is ignored. */
         val minOverlapShare: Float = 0.5f,
+        /** How far above the window's median pulse a minute before it may still be taken into the night, bpm. */
+        val onsetPulseMarginBpm: Int = 10,
+        /** The longest stretch an onset is taken back over, minutes. */
+        val maxOnsetExtensionMinutes: Int = 300,
+        /** Measured minutes with movement, within ten, from which the wearer is up and the onset stops. */
+        val onsetMaxTurns: Int = 3,
+        /** Pulse readings the window needs for its median to count. */
+        val onsetPulseMinSamples: Int = 10,
         /** A window with fewer worn minutes than this is no night. */
         val minWornMinutes: Int = 180,
     )
 
-    fun detect(grid: WearMinuteGrid, wear: WearStates, config: Config = Config()): SptWindow? {
+    fun detect(grid: WearMinuteGrid, wear: WearStates, config: Config = Config()): SptWindow? =
+        findWindow(grid, wear, config)?.let { earlierOnset(it, grid, wear, config) }
+
+    /**
+     * The window's onset, taken back through minutes without arm readings while the pulse stays near the
+     * night's own. The arm angle can only call a minute still where it has readings, so a night's first hours,
+     * recorded while the processor dozed before the sleep hold began, are left out of an angle window although
+     * the pulse shows them: a pulse within [Config.onsetPulseMarginBpm] of the window's median (a seven-minute
+     * median, so one reading does not decide), no more than [Config.onsetMaxTurns] minutes in ten the arm was measured moving in, the watch worn,
+     * and at most [Config.maxOnsetExtensionMinutes]. A minute the arm was measured in is never taken over, and
+     * neither is one the watch marked awake (the screen on): a glance at the phone is evidence for that minute
+     * alone, not a turn to tally against the budget, since a wearer can lie just as still and low-pulsed
+     * watching something as falling asleep.
+     */
+    private fun earlierOnset(window: SptWindow, grid: WearMinuteGrid, wear: WearStates, config: Config): SptWindow {
+        val inside = (window.onset until window.end).mapNotNull { index -> grid.heartRate[index].takeIf { wear.isWorn(index) && !it.isNaN() } }
+        if (inside.size < config.onsetPulseMinSamples) return window
+        val limit = inside.sorted()[inside.size / 2] + config.onsetPulseMarginBpm
+        var onset = window.onset
+        var absent = 0
+        val moving = ArrayDeque<Boolean>()
+        while (onset > 0 && window.onset - onset < config.maxOnsetExtensionMinutes) {
+            val before = onset - 1
+            // A minute the watch wrote no row for (it was busy, or its write was late) is no reason to stop; a longer gap is.
+            if (wear.reasons[before] == NotWornReason.ABSENT && ++absent <= ONSET_ABSENT_BRIDGE_MINUTES) {
+                onset = before
+                continue
+            }
+            if (!wear.isWorn(before)) break
+            if (grid.kinds[before] == SleepMinuteKind.AWAKE) break
+            absent = 0
+            // A turn in bed is a measured minute with movement; several in a few minutes are a wearer who is up.
+            moving.addFirst(grid.sampleCount[before] > 0 && !grid.flags[before].isSparse && grid.movement[before] > 0f)
+            if (moving.size > ONSET_MOVING_SPAN) moving.removeLast()
+            if (moving.count { it } > config.onsetMaxTurns) break
+            val bpm = pulseNear(grid, before, window.end) ?: break
+            if (bpm > limit) break
+            onset = before
+        }
+        return if (onset == window.onset) window else window.copy(onset = onset, source = if (window.source == Source.HEART_RATE) Source.HEART_RATE else Source.BOTH)
+    }
+
+    private const val ONSET_MEDIAN_MINUTES = 7
+    private const val ONSET_NEAREST_PULSE_MINUTES = 10
+
+    /** The median pulse of the [ONSET_MEDIAN_MINUTES] from [index], or with none in them the nearest pulse within ten minutes either way; null with none. */
+    private fun pulseNear(grid: WearMinuteGrid, index: Int, end: Int): Float? {
+        val near = (index until minOf(index + ONSET_MEDIAN_MINUTES, end)).mapNotNull { grid.heartRate[it].takeIf { bpm -> !bpm.isNaN() } }
+        if (near.isNotEmpty()) return near.sorted()[near.size / 2]
+        for (distance in 1..ONSET_NEAREST_PULSE_MINUTES) {
+            for (at in intArrayOf(index - distance, index + distance)) {
+                if (at in 0 until grid.size && !grid.heartRate[at].isNaN()) return grid.heartRate[at]
+            }
+        }
+        return null
+    }
+    private const val ONSET_ABSENT_BRIDGE_MINUTES = 5
+    private const val ONSET_MOVING_SPAN = 10
+
+    private fun findWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): SptWindow? {
         val angle = angleWindow(grid, wear, config)
         val heart = if (config.useHeartRateWindow || angle == null) heartRateWindow(grid, wear, config) else null
         val window = when {
@@ -81,9 +151,27 @@ object SptWindowDetector {
             heart == null -> SptWindow(angle.first, angle.last + 1, Source.ANGLE)
             else -> tighten(angle, heart, config)
         }
+        if (wornIn(window, wear) >= config.minWornMinutes) return window
+        // The arm angle's window is too short for a night where the movement is thin (a recording the
+        // processor dozed through: most minutes have no samples). The heart rate window may still hold one.
+        val pulse = heart ?: heartRateWindow(grid, wear, config) ?: return null
+        // Where the two windows touch, the night runs from the first onset to the last end: the angle window
+        // holds the still stretch the thin movement could find, the heart rate window the rest of the night.
+        val fallback = if (angle != null && gapBetween(angle, pulse) <= config.heartRateGapMergeMinutes) {
+            SptWindow(minOf(angle.first, pulse.first), maxOf(angle.last, pulse.last) + 1, Source.BOTH)
+        } else {
+            SptWindow(pulse.first, pulse.last + 1, Source.HEART_RATE)
+        }
+        return fallback.takeIf { wornIn(it, wear) >= config.minWornMinutes }
+    }
+
+    /** Minutes between two inclusive ranges; zero or less where they touch or overlap. */
+    private fun gapBetween(a: IntRange, b: IntRange): Int = maxOf(a.first, b.first) - minOf(a.last, b.last) - 1
+
+    private fun wornIn(window: SptWindow, wear: WearStates): Int {
         var worn = 0
         for (index in window.onset until window.end) if (wear.isWorn(index)) worn++
-        return window.takeIf { worn >= config.minWornMinutes }
+        return worn
     }
 
     private fun tighten(angle: IntRange, heart: IntRange, config: Config): SptWindow {
@@ -107,15 +195,49 @@ object SptWindowDetector {
         return longestBlock(still, wear, config.angleBlockMinMinutes, config.angleGapMergeMinutes)
     }
 
-    /** The heart rate quantile method. Inclusive grid indices, or null. */
-    fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): IntRange? {
+    /**
+     * The heart rate quantile method. Inclusive grid indices, or null. A night recorded with a pulse
+     * every few minutes (the watch's power save) leaves most minutes without one and so no run long
+     * enough; then the minutes between two pulses no more than
+     * [Config.heartRateFillMinutes] of it is drawn on the line between two samples, and the method is tried again. A night that was found is not touched.
+     */
+    fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config): IntRange? =
+        heartRateWindow(grid, wear, config, fillMinutes = 0) ?: heartRateWindow(grid, wear, config, config.heartRateFillMinutes)
+
+    private fun heartRateWindow(grid: WearMinuteGrid, wear: WearStates, config: Config, fillMinutes: Int): IntRange? {
         val n = grid.size
-        val rate = FloatArray(n) { index -> if (wear.isWorn(index)) grid.heartRate[index] else Float.NaN }
+        val measured = FloatArray(n) { index -> if (wear.isWorn(index)) grid.heartRate[index] else Float.NaN }
+        val rate = if (fillMinutes > 0) interpolated(measured, fillMinutes) else measured
         val cutoff = percentile(rate, config.heartRateQuantile) ?: return null
         val low = FloatArray(n) { index -> if (rate[index].isNaN()) Float.NaN else if (rate[index] <= cutoff) 1f else 0f }
         val smoothed = rollingMedian(low, config.heartRateMedianHalf)
         val asleep = BooleanArray(n) { index -> !smoothed[index].isNaN() && smoothed[index] >= 0.5f }
         return longestBlock(asleep, wear, config.heartRateMinSequenceMinutes, config.heartRateGapMergeMinutes)
+    }
+
+    /**
+     * [values], a pulse every few minutes, as a pulse every minute: each sample first becomes the median of
+     * itself and its two neighbouring samples (one lone spike, an arm lifted, is not carried to its
+     * neighbours), then the minutes between two samples no more than [gap] apart are drawn on the line between
+     * them. A minute further from a sample than that stays NaN.
+     */
+    private fun interpolated(values: FloatArray, gap: Int): FloatArray {
+        val at = values.indices.filter { !values[it].isNaN() }
+        val steady = at.mapIndexed { i, index ->
+            val around = listOf(values[at[maxOf(0, i - 1)]], values[index], values[at[minOf(at.size - 1, i + 1)]]).sorted()
+            around[1]
+        }
+        val out = FloatArray(values.size) { Float.NaN }
+        for (i in at.indices) {
+            out[at[i]] = steady[i]
+            val next = at.getOrNull(i + 1) ?: continue
+            if (next - at[i] > gap) continue
+            for (index in at[i] + 1 until next) {
+                val share = (index - at[i]).toFloat() / (next - at[i])
+                out[index] = steady[i] + (steady[i + 1] - steady[i]) * share
+            }
+        }
+        return out
     }
 
     /**
