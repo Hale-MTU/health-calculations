@@ -56,7 +56,8 @@ object EcgTrace {
             millivolts[i] - (sums[to] - sums[from]).toFloat() / (counts[to] - counts[from])
         }
         val swings = (0 until n step sampleRateHz).mapNotNull { from ->
-            (from until minOf(from + sampleRateHz, n)).maxOfOrNull { i -> if (flat[i].isNaN()) 0f else abs(flat[i]) }
+            // A second with no sample at all says nothing about a beat's height: it is left out, not counted as flat.
+            (from until minOf(from + sampleRateHz, n)).filter { !flat[it].isNaN() }.maxOfOrNull { abs(flat[it]) }
         }.sorted()
         val beat = swings.getOrNull(swings.size / 2) ?: 0f
         if (beat <= 0f) return flat

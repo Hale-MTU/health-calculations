@@ -44,4 +44,17 @@ class EcgTraceTest {
         assertTrue(flat[7].isNaN())
         assertTrue(flat.filterNot { it.isNaN() }.all { it == 0f })
     }
+
+    @Test
+    fun `seconds with no sample do not change the scale of the rest`() {
+        // 500 Hz, 10 s, a beat of 1 unit each second; the same trace with six whole seconds missing.
+        val whole = FloatArray(5_000) { if (it % 500 == 250) 1f else 0f }
+        val gappy = FloatArray(5_000) { if (it in 0 until 3_000) Float.NaN else whole[it] }
+
+        val a = EcgTrace.flattened(whole, 500)
+        val b = EcgTrace.flattened(gappy, 500)
+
+        assertEquals(a[3_250], b[3_250], 0.01f)
+        assertEquals(a[4_750], b[4_750], 0.01f)
+    }
 }
