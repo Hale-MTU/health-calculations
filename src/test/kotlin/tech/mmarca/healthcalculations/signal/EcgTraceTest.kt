@@ -57,4 +57,22 @@ class EcgTraceTest {
         assertEquals(a[3_250], b[3_250], 0.01f)
         assertEquals(a[4_750], b[4_750], 0.01f)
     }
+
+    @Test
+    fun `an even count is centred on the mean of its two middle samples`() {
+        val kept = EcgTrace.kept(floatArrayOf(0f, 10f))
+
+        assertEquals(-kept[0], kept[1], 1e-4f)
+    }
+
+    @Test
+    fun `an even count of seconds takes the mean of the two middle swings as the typical beat`() {
+        // 500 Hz, 4 s: beats of 1, 1, 3 and 3 units. The typical beat is the median, 2, not the upper middle, 3.
+        val raw = FloatArray(2_000) { i ->
+            if (i % 500 == 250) (if (i / 500 < 2) 1f else 3f) else 0f
+        }
+        val flat = EcgTrace.flattened(raw, 500)
+
+        assertEquals(1.2f * 3f / 2f, flat[1_750], 0.15f)
+    }
 }

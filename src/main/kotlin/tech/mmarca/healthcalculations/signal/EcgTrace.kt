@@ -24,7 +24,7 @@ object EcgTrace {
     fun kept(samples: FloatArray): FloatArray {
         val known = samples.filter { !it.isNaN() }.sorted()
         if (known.isEmpty()) return samples
-        val offset = known[known.size / 2]
+        val offset = middle(known)
         val sizes = known.map { abs(it - offset) }.sorted()
         val peak = sizes[((sizes.size - 1) * PEAK_PERCENTILE).toInt()]
         // A flat recording has no shape to scale.
@@ -59,10 +59,16 @@ object EcgTrace {
             // A second with no sample at all says nothing about a beat's height: it is left out, not counted as flat.
             (from until minOf(from + sampleRateHz, n)).filter { !flat[it].isNaN() }.maxOfOrNull { abs(flat[it]) }
         }.sorted()
-        val beat = swings.getOrNull(swings.size / 2) ?: 0f
+        val beat = if (swings.isEmpty()) 0f else middle(swings)
         if (beat <= 0f) return flat
         val gain = BEAT_MILLIVOLTS / beat
         return FloatArray(n) { flat[it] * gain }
+    }
+
+    /** The median of [sorted]: the middle value, for an even count the mean of the two middle ones. */
+    private fun middle(sorted: List<Float>): Float {
+        val half = sorted.size / 2
+        return if (sorted.size % 2 == 1) sorted[half] else (sorted[half - 1] + sorted[half]) / 2f
     }
 
     private const val BASELINE_SECONDS = 0.8f
