@@ -19,7 +19,7 @@ enum class NotWornReason {
     /** Heart rate was being recorded and the sensor saw no pulse for longer than a dropout. */
     NO_PULSE,
 
-    /** Still for an hour by van Hees' rule, and no pulse anywhere in that hour. */
+    /** Still by van Hees' rule for two hours or more, and no pulse anywhere in them. */
     STILL_NO_PULSE,
 }
 
@@ -42,8 +42,10 @@ class WearStates(val states: Array<WearState>, val reasons: Array<NotWornReason?
  * standard deviation stays under 13 mg on at least two of three axes for an
  * hour. A wrist in deep sleep can be that still too, so here the rule
  * fires only when no minute of the hour carried a pulse: a table has no
- * pulse, a sleeper does. Without the heart rate grant the rule stands
- * alone, as published.
+ * pulse, a sleeper does. Without a pulse to tell them apart (no grant, or
+ * the watch saving power) the stillness must also last: a sleeper turns
+ * within two hours, a watch left on the nightstand does not (in 156 of 158
+ * polysomnography nights no still stretch reached two hours).
  *
  * The window's standard deviation is pooled exactly from the per-minute
  * means and standard deviations the watch sends, weighted by sample count.
@@ -60,6 +62,8 @@ object WearStateDetector {
         val stillAxes: Int = 2,
         /** A pulse gap this short inside a worn stretch is a sensor dropout, not a bare wrist. */
         val pulseGapToleranceMinutes: Int = 2,
+        /** A still stretch without a pulse shorter than this is a sleeper, not a table. */
+        val stillNoPulseMinutes: Int = 120,
     )
 
     fun detect(grid: WearMinuteGrid, config: Config = Config()): WearStates {
@@ -83,6 +87,32 @@ object WearStateDetector {
         markStillWithoutPulse(grid, states, reasons, config)
         return WearStates(states, reasons)
     }
+
+    /**
+     * The worn minutes that could as well be a table's: in a run of [Config.windowMinutes] or longer without a
+     * pulse and without a movement, at least half of it measured. [detect] leaves such a run worn up to
+     * [Config.stillNoPulseMinutes], because a sleeper can lie as still; a night needs other minutes too.
+     */
+    fun motionlessWithoutPulse(grid: WearMinuteGrid, wear: WearStates, config: Config = Config()): BooleanArray {
+        val out = BooleanArray(grid.size)
+        var runStart = 0
+        var measured = 0
+        for (index in 0..grid.size) {
+            if (index < grid.size && wear.isWorn(index) && !grid.hasPulse(index) && !grid.moved(index, config)) {
+                if (grid.sampleCount[index] > 0) measured++
+                continue
+            }
+            val length = index - runStart
+            if (length >= config.windowMinutes && measured * 2 >= length) out.fill(true, runStart, index)
+            runStart = index + 1
+            measured = 0
+        }
+        return out
+    }
+
+    /** Whether the minute's own samples show a movement; false without samples. */
+    private fun WearMinuteGrid.moved(index: Int, config: Config): Boolean =
+        sampleCount[index] > 0 && (0 until 3).count { sdG[it][index] < config.stillSdG } < config.stillAxes
 
     /** Runs of recorded-but-pulseless minutes longer than the tolerance, while heart rate was being recorded. */
     private fun markPulseGaps(grid: WearMinuteGrid, states: Array<WearState>, reasons: Array<NotWornReason?>, config: Config) {
@@ -127,6 +157,7 @@ object WearStateDetector {
                 weightedSquare[axis][index + 1] = weightedSquare[axis][index] + count * (sd * sd + mean * mean)
             }
         }
+        val still = BooleanArray(n)
         for (index in 0 until n) {
             if (states[index] != WearState.WORN) continue
             val from = maxOf(0, index - half)
@@ -140,10 +171,21 @@ object WearStateDetector {
                 val sd = if (variance > 0.0) sqrt(variance) else 0.0
                 if (sd < config.stillSdG) stillAxes++
             }
-            if (stillAxes >= config.stillAxes) {
-                states[index] = WearState.NOT_WORN
-                reasons[index] = NotWornReason.STILL_NO_PULSE
+            still[index] = stillAxes >= config.stillAxes
+        }
+        var runStart = -1
+        for (index in 0..n) {
+            if (index < n && still[index]) {
+                if (runStart < 0) runStart = index
+                continue
             }
+            if (runStart >= 0 && index - runStart >= config.stillNoPulseMinutes) {
+                for (at in runStart until index) {
+                    states[at] = WearState.NOT_WORN
+                    reasons[at] = NotWornReason.STILL_NO_PULSE
+                }
+            }
+            runStart = -1
         }
     }
 }

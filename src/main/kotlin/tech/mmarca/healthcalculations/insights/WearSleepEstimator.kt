@@ -9,18 +9,28 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * The sleep pipeline for the rows the OpenWatch Wear OS app records, in
  * the order the actigraphy literature settled on: the grid, the wear state
  * (a minute the watch was not worn for is a gap to everything after it and
- * can never be sleep), the night's window, sleep or wake per minute inside
- * it, then the stages. Pure and deterministic: the same rows always give
- * the same night.
+ * can never be sleep), the night's window, sleep or wake per minute
+ * ([SleepWakeModel], a model trained on polysomnography that keeps working
+ * when the pulse or the movement is missing), then the stages ([SleepStageModel]'s
+ * trees where the night has a pulse for them, else the rules). A night without
+ * a pulse that the window detectors find nothing in is still estimated from the
+ * model's sleep.
+ * Pure and deterministic: the same rows always give the same night.
  */
 object WearSleepEstimator {
 
     data class Config(
         val wear: WearStateDetector.Config = WearStateDetector.Config(),
         val window: SptWindowDetector.Config = SptWindowDetector.Config(),
-        val scorer: SleepWakeScorer.Config = SleepWakeScorer.Config(),
         /** LIDS joins the staging: the Wear OS count is about a fifth of Garmin's, hence the scale. */
         val stages: SleepEstimatorConfig = SleepEstimatorConfig(lidsWeight = 0.3f, lidsActivityScale = 0.2f),
+        /** The stages from [SleepStageModel]'s trees rather than the rules, where the night has a pulse for them. */
+        val stageModel: Boolean = true,
+        /**
+         * A night has at least this many minutes of sleep that a watch on a table could not have given:
+         * with a pulse, or outside [WearStateDetector.motionlessWithoutPulse]. App heuristic.
+         */
+        val minCertainSleepMinutes: Int = 40,
     )
 
     /**
@@ -51,8 +61,8 @@ object WearSleepEstimator {
         val grid = WearMinuteGrid.of(rows) ?: return null
         val wear = WearStateDetector.detect(grid, config.wear)
         if (wear.wornMinutes < config.window.minWornMinutes) return null
-        val window = SptWindowDetector.detect(grid, wear, config.window) ?: return null
-        val labels = SleepWakeScorer.score(grid, wear, config.scorer)
+        val detected = SptWindowDetector.detect(grid, wear, config.window)
+        val labels = SleepWakeModel.labels(grid, wear, detected)
         val minutes = List(grid.size) { index ->
             val kind = when {
                 !wear.isWorn(index) -> SleepMinuteKind.UNMEASURABLE
@@ -62,7 +72,12 @@ object WearSleepEstimator {
             val bpm = grid.heartRate[index]
             SleepMinute(grid.timeAt(index), kind, grid.movement[index], if (bpm.isNaN()) null else bpm)
         }
-        val session = SleepStageEstimator.estimateWindow(minutes, labels, window.onset, window.end, config.stages) ?: return null
+        val window = detected ?: sleepBlock(grid, wear, labels, config) ?: return null
+        val ruled = SleepStageEstimator.estimateWindow(minutes, labels, window.onset, window.end, config.stages) ?: return null
+        val motionless = WearStateDetector.motionlessWithoutPulse(grid, wear, config.wear)
+        val certainSleep = (window.onset until window.end).count { labels[it] == SleepLabels.Sleep && !motionless[it] }
+        if (certainSleep < config.minCertainSleepMinutes) return null
+        val session = if (config.stageModel) restaged(grid, ruled) ?: ruled else ruled
         return Night(
             session,
             window,
@@ -71,6 +86,48 @@ object WearSleepEstimator {
             wear.wornMinutes,
             wear.notWornMinutes,
             wear.reasonCounts,
+        )
+    }
+
+    /**
+     * The night by the model's own sleep, for a recording without a pulse in which no detector found a
+     * window (power saving, no grant): the block with the most sleep between two long breaks. With a pulse
+     * in it there is no such night: the heart rate had its say and showed none, and the quiet stretches of
+     * a day awake add up to a night of any length.
+     */
+    private fun sleepBlock(grid: WearMinuteGrid, wear: WearStates, labels: CharArray, config: Config): SptWindowDetector.SptWindow? {
+        // Hours without a movement do not split the night: a sleeper can lie so still, and the minutes stay a gap in it.
+        val joined = CharArray(grid.size) { if (wear.reasons[it] == NotWornReason.STILL_NO_PULSE) SleepLabels.Sleep else labels[it] }
+        val block = SleepStageEstimator.findBlocks(joined, config.stages).maxByOrNull { it.sleepCount } ?: return null
+        val pulses = (block.onset until block.end).count { grid.hasPulse(it) }
+        if (pulses >= config.window.onsetPulseMinSamples) return null
+        return SptWindowDetector.SptWindow(block.onset, block.end, SptWindowDetector.Source.SLEEP_WAKE)
+    }
+
+    /** [session] with [SleepStageModel]'s stages for its worn minutes; null when the trees cannot stage it. */
+    private fun restaged(grid: WearMinuteGrid, session: EstimatedSleepSession): EstimatedSleepSession? {
+        val onset = grid.indexOf(session.onset) ?: return null
+        val end = grid.indexOf(session.end) ?: grid.size
+        if (end <= onset) return null
+        val known = BooleanArray(end - onset) { offset ->
+            val at = grid.timeAt(onset + offset)
+            session.stages.firstOrNull { !at.isBefore(it.start) && at.isBefore(it.end) }?.stage
+                .let { it != null && it != EstimatedStage.UNKNOWN }
+        }
+        val stages = SleepStageModel.stages(grid, onset, end, known) ?: return null
+        val spans = mutableListOf<EstimatedStageSpan>()
+        var runStart = 0
+        for (index in 1..stages.size) {
+            if (index == stages.size || stages[index] != stages[runStart]) {
+                spans += EstimatedStageSpan(grid.timeAt(onset + runStart), grid.timeAt(onset + index), stages[runStart])
+                runStart = index
+            }
+        }
+        return session.copy(
+            stages = spans,
+            sleepMinutes = stages.count { it == EstimatedStage.LIGHT || it == EstimatedStage.DEEP || it == EstimatedStage.REM },
+            awakeMinutes = stages.count { it == EstimatedStage.AWAKE },
+            unknownMinutes = stages.count { it == EstimatedStage.UNKNOWN },
         )
     }
 }
