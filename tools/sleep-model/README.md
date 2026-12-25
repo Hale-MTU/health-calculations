@@ -24,8 +24,12 @@ on a desktop. Nothing in this folder is part of the library build or its tests.
 - **Stages:** these are unchanged. `SleepStageEstimator` stages the sleep minutes that this model labels. We tried
   a 4-class GBDT and a BiGRU for the stages; both learned their training set's stage shares and did worse than the
   hand model on unseen devices (results below).
-- **No SPT window:** if neither window detector finds one, the night is still estimated from the model's own sleep
-  block, with source `SLEEP_WAKE`. This is the power-saving night, which used to give no session at all.
+- **No SPT window:** if neither window detector finds one and there is no pulse, the night is still estimated from the
+  model's own sleep, with source `SLEEP_WAKE`: the block with the most sleep between two breaks of 45 minutes. This is
+  the power-saving night, which used to give no session at all. With a pulse there is no such night: the heart rate
+  showed none, and a day awake has quiet stretches that add up to one.
+- **A table without a pulse:** an hour or more without a pulse and a movement could be a watch on a table. A night needs
+  40 minutes of sleep outside such stretches.
 
 ## Data
 

@@ -88,6 +88,32 @@ object WearStateDetector {
         return WearStates(states, reasons)
     }
 
+    /**
+     * The worn minutes that could as well be a table's: in a run of [Config.windowMinutes] or longer without a
+     * pulse and without a movement, at least half of it measured. [detect] leaves such a run worn up to
+     * [Config.stillNoPulseMinutes], because a sleeper can lie as still; a night needs other minutes too.
+     */
+    fun motionlessWithoutPulse(grid: WearMinuteGrid, wear: WearStates, config: Config = Config()): BooleanArray {
+        val out = BooleanArray(grid.size)
+        var runStart = 0
+        var measured = 0
+        for (index in 0..grid.size) {
+            if (index < grid.size && wear.isWorn(index) && !grid.hasPulse(index) && !grid.moved(index, config)) {
+                if (grid.sampleCount[index] > 0) measured++
+                continue
+            }
+            val length = index - runStart
+            if (length >= config.windowMinutes && measured * 2 >= length) out.fill(true, runStart, index)
+            runStart = index + 1
+            measured = 0
+        }
+        return out
+    }
+
+    /** Whether the minute's own samples show a movement; false without samples. */
+    private fun WearMinuteGrid.moved(index: Int, config: Config): Boolean =
+        sampleCount[index] > 0 && (0 until 3).count { sdG[it][index] < config.stillSdG } < config.stillAxes
+
     /** Runs of recorded-but-pulseless minutes longer than the tolerance, while heart rate was being recorded. */
     private fun markPulseGaps(grid: WearMinuteGrid, states: Array<WearState>, reasons: Array<NotWornReason?>, config: Config) {
         var runStart = -1

@@ -27,8 +27,8 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
 object SptWindowDetector {
 
     /**
-     * What found the window. [SLEEP_WAKE] is no detector's: neither found one, and
-     * [WearSleepEstimator] took the span of [SleepWakeModel]'s sleep instead.
+     * What found the window. [SLEEP_WAKE] is no detector's: neither found one, there was no
+     * pulse to find one by, and [WearSleepEstimator] took the block of [SleepWakeModel]'s sleep instead.
      */
     enum class Source { ANGLE, HEART_RATE, BOTH, SLEEP_WAKE }
 

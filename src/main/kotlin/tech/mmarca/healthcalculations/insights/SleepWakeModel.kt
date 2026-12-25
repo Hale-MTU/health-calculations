@@ -14,8 +14,9 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
  * [WearSleepEstimator]: with every sensor it agrees a little better with
  * the sleep lab, and it keeps working when the pulse has gaps or the
  * accelerometer drops minutes (power saving), where the Cole-Kripke scorer
- * loses the night. A night with no pulse at all is still lost, but to
- * [WearStateDetector]: a still wrist without a pulse reads as a table.
+ * loses the night. A night with no pulse at all is kept as long as the sleeper
+ * turns now and then: only two hours still by [WearStateDetector]'s rule read as
+ * a table.
  *
  * The watch's own evidence wins over the trees: a minute that was not worn
  * (absent, charging, off the body, or not worn by [WearStateDetector]) is a
@@ -66,9 +67,8 @@ object SleepWakeModel {
         val wake = smooth(wakeProbabilities(SleepWakeFeatures.of(grid, window)))
         return CharArray(grid.size) { index ->
             when {
-                !wear.isWorn(index) || !grid.present[index] || grid.flags[index].isCharging || grid.flags[index].isOffBody ->
-                    SleepLabels.Gap
-                grid.kinds[index] == SleepMinuteKind.AWAKE || wake[index] >= WakeProbability -> SleepLabels.Wake
+                !wear.isWorn(index) -> SleepLabels.Gap
+                forcedAwake(grid, index) || wake[index] >= WakeProbability -> SleepLabels.Wake
                 else -> SleepLabels.Sleep
             }
         }

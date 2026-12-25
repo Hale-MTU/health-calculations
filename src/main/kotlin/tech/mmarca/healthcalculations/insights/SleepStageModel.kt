@@ -5,14 +5,14 @@ import java.util.Base64
 
 /**
  * The stages of a night from gradient-boosted trees, in place of [SleepStageEstimator]'s rules.
- * The sleep window, sleep and wake, and the wear state stay the rules'; the trees decide, per
- * worn minute of the night, deep, light, REM or awake.
+ * The night's onset and end and the wear state are settled before; the trees decide, per worn
+ * minute of the night, deep, light, REM or awake, and so how much of it was sleep.
  *
  * Trained on polysomnography-labelled nights (sleep-accel: Walch et al. 2019, SLEEP 42(12),
  * doi:10.1093/sleep/zsz180; DREAMT: Wang, Yang, Shetty & Dunn, PhysioNet, version 2.2.0) whose
  * raw acceleration ran through the watch's own minute aggregation. Two models:
- * - [SleepStageTreesMotion]: movement, arm angle and heart rate, for a night with movement.
- * - [SleepStageTreesHeart]: heart rate alone, for a night without it.
+ * - [SleepStageTreesMotion]: movement, arm angle and heart rate, for a night with movement. Trained on both sets.
+ * - [SleepStageTreesHeart]: heart rate alone, for a night without it. Trained on sleep-accel only.
  * Each heart rate feature is ranked within the night, so the trees read "high for this night",
  * not a pulse in beats per minute: that is what carries a model across people and devices.
  * Checked against Samsung Health's stages on one wearer's Galaxy Watch nights (Cohen's kappa
