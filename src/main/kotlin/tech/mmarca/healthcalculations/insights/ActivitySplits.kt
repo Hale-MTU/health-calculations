@@ -297,21 +297,19 @@ private data class Node(
     val time: Instant,
     val cumulativeMeters: Double,
     val altitudeMeters: Double? = null,
-    val leg: Int = 0,
 )
 
 /** Keep the distance accumulated so far at the first fix of each new leg. */
 private fun routeNodes(legs: List<List<ExerciseRoutePoint>>): List<Node> = buildList {
     var cumulative = 0.0
-    for ((leg, raw) in legs.withIndex()) {
-        val points = RouteElevation.withSettledAltitudes(raw)
+    for (points in RouteElevation.settledLegs(legs)) {
         for ((i, point) in points.withIndex()) {
             if (i > 0) {
                 val previous = points[i - 1]
                 val distance = haversineMeters(previous.latitude, previous.longitude, point.latitude, point.longitude)
                 if (isPositive(distance)) cumulative += distance
             }
-            add(Node(point.time, cumulative, point.altitudeMeters, leg))
+            add(Node(point.time, cumulative, point.altitudeMeters))
         }
     }
 }
@@ -404,7 +402,6 @@ private fun interpolate(from: Node, to: Node, fraction: Double, targetDistance: 
         time = time,
         cumulativeMeters = targetDistance,
         altitudeMeters = altitude,
-        leg = from.leg,
     )
 }
 
@@ -430,7 +427,6 @@ private fun elevationBetween(
     var loss = 0.0
     var sawPair = false
     for (i in 1 until walk.size) {
-        if (walk[i - 1].leg != walk[i].leg) continue
         val from = walk[i - 1].altitudeMeters
         val to = walk[i].altitudeMeters
         if (from == null || to == null || !from.isFinite() || !to.isFinite()) continue
@@ -479,7 +475,6 @@ private fun routeSpan(nodes: List<Node>, start: Instant, end: Instant): RouteSpa
     var loss = 0.0
     var sawPair = false
     for (i in 1 until inside.size) {
-        if (inside[i - 1].leg != inside[i].leg) continue
         val from = inside[i - 1].altitudeMeters
         val to = inside[i].altitudeMeters
         if (from == null || to == null || !from.isFinite() || !to.isFinite()) continue

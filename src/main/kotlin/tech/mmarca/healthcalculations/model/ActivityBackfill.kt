@@ -84,11 +84,9 @@ private fun ExerciseData.activeRouteLegs(): List<List<ExerciseRoutePoint>> {
 }
 
 private fun List<List<ExerciseRoutePoint>>.routeBackfillMetrics(): RouteBackfillMetrics {
-
     var distanceMeters = 0.0
     var altitudePairCount = 0
 
-    var elevationGainMeters = 0.0
     for (leg in this) {
         for (i in 1 until leg.size) {
             val start = leg[i - 1]
@@ -96,9 +94,10 @@ private fun List<List<ExerciseRoutePoint>>.routeBackfillMetrics(): RouteBackfill
             distanceMeters += start.distanceMetersTo(end)
             if (start.altitudeMeters != null && end.altitudeMeters != null) altitudePairCount++
         }
-        // Restart the smoothing filter, or a change of altitude while paused becomes climb.
-        elevationGainMeters += RouteElevation.routeElevationGain(leg)
     }
+
+    // Through the smoothing filter, as a live recording is; raw rises bank GPS noise.
+    val elevationGainMeters = RouteElevation.legsElevationGain(this)
 
     return RouteBackfillMetrics(
         distanceMeters = distanceMeters.takeIf { it.isFinite() } ?: 0.0,

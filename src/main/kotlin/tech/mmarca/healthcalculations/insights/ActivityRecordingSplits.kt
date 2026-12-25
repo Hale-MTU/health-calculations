@@ -286,7 +286,7 @@ fun List<ExerciseRoutePoint>.toContinuousRouteSegments(routeBreakIndexes: List<I
 }
 
 private fun List<ExerciseRoutePoint>.settledLegs(breaks: List<Int>): List<List<ExerciseRoutePoint>> =
-    toContinuousRouteSegments(breaks).map(RouteElevation::withSettledAltitudes)
+    RouteElevation.settledLegs(toContinuousRouteSegments(breaks))
 
 private fun List<ExerciseRoutePoint>.routeStatsBetween(
     routeBreakIndexes: List<Int>,
@@ -356,7 +356,7 @@ private fun Double.speedFor(elapsedMillis: Double): Double {
 
 /**
  * The rise between two points. Every split builder hands in points from
- * [RouteElevation.withSettledAltitudes], whose altitudes move only on a banked
+ * [RouteElevation.settledLegs], whose altitudes move only on a banked
  * change: summing raw rises banked GPS noise in every split.
  */
 private fun ExerciseRoutePoint.climbMetersTo(other: ExerciseRoutePoint): Double {
