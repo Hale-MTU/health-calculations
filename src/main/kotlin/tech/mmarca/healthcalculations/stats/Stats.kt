@@ -59,6 +59,9 @@ fun Iterable<Double>.medianOrNull(): Double? {
 @JvmName("medianOrNullOfInt")
 fun Iterable<Int>.medianOrNull(): Double? = map(Int::toDouble).medianOrNull()
 
+@JvmName("medianOrNullOfFloat")
+fun Iterable<Float>.medianOrNull(): Double? = map(Float::toDouble).medianOrNull()
+
 /**
  * The middle value; for an even count the lower of the two middle values, so
  * the result is always one of the values (a whole bpm, for example). Null when empty.
