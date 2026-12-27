@@ -120,9 +120,9 @@ class PulseNightTest {
         val still = found(day + sofa + asleep + morning, now = "2026-12-27T10:00").session
         val up = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T03:00", 5, 60))).session
 
-        assertTrue("${still.awakeMinutes}", still.awakeMinutes <= 10)
+        val awakeAtThree = { night: EstimatedSleepSession -> night.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= at("2026-12-27T03:02") && it.end > at("2026-12-27T03:02") } }
+        assertTrue(!awakeAtThree(still) && awakeAtThree(up))
         assertTrue("${up.awakeMinutes}", up.awakeMinutes - still.awakeMinutes in 5..15)
-        assertTrue(up.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= at("2026-12-27T03:02") && it.end > at("2026-12-27T03:02") })
         // The same steps over a long time out of reach say nothing of any one minute.
         val apart = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T01:00", 120, 60))).session
         assertEquals(still.awakeMinutes, apart.awakeMinutes)

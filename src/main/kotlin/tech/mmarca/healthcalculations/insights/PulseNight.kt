@@ -24,15 +24,15 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * Tried on 20 whole days and nights of as many people with a diary (MMASH: Rossi and colleagues 2020,
  * doi:10.3390/data5040091), their pulse thinned to one in 68 seconds: 19 nights found, the onset 31 minutes
  * off in the mean and the end 35. And on the 31 polysomnography nights of Walch 2019 (sleep-accel), the days
- * before them, sampled every few minutes, drawn on a line: 21 found, the others mostly cut short or without
- * a day before; the onset 24 minutes off in the mean, the end 17. With the same people's nights cut out, no
+ * before them, sampled every few minutes, drawn on a line: 23 found, the others mostly cut short or without
+ * a day before; the onset 18 minutes off in the mean, the end 16. With the same people's nights cut out, no
  * evening (151) was taken for a night and one day from 08:00 on (139) was. The window's numbers and the drop
  * were chosen on these nights.
  *
- * On those 21 nights, by networks that had not seen the person, 67% of the 30-second epochs are right in four
- * classes, kappa 0.48 (the rules of [SleepStageEstimator] on 20 of them: 50%, 0.20). Of what it calls REM
- * 70% is, of deep sleep 45%, with a night's deep sleep 35 minutes off in the mean. Of the time awake in
- * bed it sees a third: the rest reads as sleep.
+ * On those 23 nights, by networks that had not seen the person, 66% of the 30-second epochs are right in four
+ * classes, kappa 0.47 (the rules of [SleepStageEstimator] on 20 of them: 50%, 0.20). Of what it calls REM
+ * 72% is, of deep sleep 43%, with a night's deep sleep 46 minutes off in the mean. Of the time awake in
+ * bed it sees four tenths: the rest reads as sleep.
  *
  * The thresholds not named above are app heuristics. Pure and deterministic.
  */

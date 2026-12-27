@@ -23,6 +23,8 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
  * Against polysomnography, on the 31 nights of sleep-accel and by networks that had not seen the person, the stages
  * [WearSleepEstimator] gives with it reach a Cohen's kappa of 0.55 with a pulse and movement and 0.50 with a pulse
  * alone, against 0.31 and 0.17 with the rules. For a Garmin see [SleepStageEstimator], for a Fitbit [PulseNight].
+ * At home, on BIDSleep's nights of 47 people the networks had not seen, it is 0.54 with movement (241 nights) and 0.50
+ * without (246). It gives too much deep sleep where there is little: 17 minutes a night on sleep-accel, 30 by the pulse alone.
  *
  * For heart rate, movement and sleep stages see Walch and colleagues 2019, SLEEP 42(12), doi:10.1093/sleep/zsz180.
  */
