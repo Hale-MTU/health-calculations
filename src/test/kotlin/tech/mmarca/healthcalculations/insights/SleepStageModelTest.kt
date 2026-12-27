@@ -20,7 +20,9 @@ class SleepStageModelTest {
     private val onset = 120
     private val end = 660
     private val known = column("known").subList(onset, end).map { it == "True" }.toBooleanArray()
-    private val features = SleepStageFeatures.of(
+    private val features = featuresOf(rankMovement = false)
+
+    private fun featuresOf(rankMovement: Boolean) = SleepStageFeatures.of(
         SleepStageFeatures.Input(
             movement = floats("movement"),
             heartRate = floats("bpm"),
@@ -32,16 +34,20 @@ class SleepStageModelTest {
         onset,
         end,
         known,
+        rankMovement,
     )
 
     @Test
-    fun `the movement model gives Python's stages and scores`() = assertParity(withMotion = true, prefix = "motion")
+    fun `the movement model gives Python's stages and scores`() = assertParity(features, SleepStageModel.Model.MOTION, prefix = "motion")
 
     @Test
-    fun `the heart rate model gives Python's stages and scores`() = assertParity(withMotion = false, prefix = "heart")
+    fun `the heart rate model gives Python's stages and scores`() = assertParity(features, SleepStageModel.Model.HEART, prefix = "heart")
 
-    private fun assertParity(withMotion: Boolean, prefix: String) {
-        val stages = SleepStageModel.classify(features, known, withMotion)
+    @Test
+    fun `the movement count model gives Python's stages and scores`() = assertParity(featuresOf(rankMovement = true), SleepStageModel.Model.COUNT, prefix = "count")
+
+    private fun assertParity(features: SleepStageFeatures, model: SleepStageModel.Model, prefix: String) {
+        val stages = SleepStageModel.classify(features, known, model)
         val expected = column(prefix).subList(onset, end)
         var compared = 0
         for (offset in known.indices) {
@@ -56,7 +62,7 @@ class SleepStageModelTest {
                 else -> EstimatedStage.AWAKE
             }
             assertThat(stages[offset]).isEqualTo(want)
-            val raw = SleepStageModel.raw(features, offset, withMotion)
+            val raw = SleepStageModel.raw(features, offset, model)
             for (c in 0 until 4) {
                 assertThat(raw[c]).isWithin(1e-5).of(column("${prefix}_raw$c")[onset + offset].toDouble())
             }

@@ -82,18 +82,23 @@ data class SleepEstimatorConfig(
     val lidsWeight: Float = 0f,
     /** Divides the activity before the LIDS conversion: the Wear OS count is about a fifth of Garmin's. */
     val lidsActivityScale: Float = 1f,
+    /** [SleepStageEstimator.estimate]'s stages from [SleepStageModel], where the night has a pulse; false for the rules'. */
+    val stageModel: Boolean = true,
 )
 
 /**
  * Estimates one night of sleep from per-minute movement and heart rate, for
  * watches that leave staging to the vendor's servers. Sleep/wake follows
- * actigraphy practice (Cole-Kripke weights, Webster rescoring); stages
- * follow heart rate against its own slow baseline, its variability, and
- * time-of-night priors. Pure and deterministic: the same minutes always
- * give the same night, so a night can be re-estimated as files arrive.
+ * actigraphy practice (Cole-Kripke weights, Webster rescoring) and finds the
+ * night; [SleepStageModel]'s count trees stage it. Without enough pulse for
+ * them the stages are rules': heart rate against its own slow baseline, its
+ * variability, and time-of-night priors. Pure and deterministic: the same
+ * minutes always give the same night, so a night can be re-estimated as
+ * files arrive.
  *
- * This is a heuristic without ground truth. Read the stages as "when heart
- * rate was low and steady versus high and variable", not as a sleep lab.
+ * On sleep-accel's 31 nights (Walch et al. 2019), its counts and whole beats
+ * put through this and each person's stages by trees that had not seen them,
+ * the whole night's kappa against polysomnography is 0.42, the rules' 0.28.
  */
 object SleepStageEstimator {
 
@@ -120,7 +125,8 @@ object SleepStageEstimator {
         val block = findBlocks(labels, config)
             .sortedWith(compareByDescending<SleepBlock> { it.sleepCount }.thenBy { it.onset })
             .firstOrNull() ?: return null
-        return sessionOf(grid, labels, block, config)
+        val modelled = if (config.stageModel) SleepStageModel.stages(grid, block.onset, block.end) else null
+        return sessionOf(grid, labels, block, config, modelled)
     }
 
     /**
@@ -144,8 +150,15 @@ object SleepStageEstimator {
         return sessionOf(grid, labels, block, config)
     }
 
-    private fun sessionOf(grid: MinuteGrid, labels: CharArray, block: SleepBlock, config: SleepEstimatorConfig): EstimatedSleepSession {
-        val staged = classifyStages(grid, labels, block.onset, block.end, config)
+    private fun sessionOf(
+        grid: MinuteGrid,
+        labels: CharArray,
+        block: SleepBlock,
+        config: SleepEstimatorConfig,
+        modelled: Array<EstimatedStage>? = null,
+    ): EstimatedSleepSession {
+        val staged = modelled?.let { StagedWindow(it, config.deepThreshold, config.remThreshold) }
+            ?: classifyStages(grid, labels, block.onset, block.end, config)
         val stages = staged.stages
         val spans = mutableListOf<EstimatedStageSpan>()
         var runStart = 0

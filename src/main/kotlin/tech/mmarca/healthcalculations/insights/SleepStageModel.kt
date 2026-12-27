@@ -2,6 +2,7 @@ package tech.mmarca.healthcalculations.insights
 
 import java.nio.ByteBuffer
 import java.util.Base64
+import tech.mmarca.healthcalculations.model.SleepMinuteKind
 
 /**
  * The stages of a night from gradient-boosted trees, in place of [SleepStageEstimator]'s rules.
@@ -10,9 +11,11 @@ import java.util.Base64
  *
  * Trained on polysomnography-labelled nights (sleep-accel: Walch et al. 2019, SLEEP 42(12),
  * doi:10.1093/sleep/zsz180; each model's file names all its sets) whose
- * raw acceleration ran through the watch's own minute aggregation. Two models:
+ * raw acceleration ran through the watch's own minute aggregation. Three models:
  * - [SleepStageTreesMotion]: movement, arm angle and heart rate, for a night with movement.
  * - [SleepStageTreesHeart]: heart rate alone, for a night without it.
+ * - [SleepStageTreesCount]: one movement count and one pulse a minute, for a Garmin that leaves the stages to
+ *   Garmin's servers. Its count is not in our unit, so the movement is ranked within the night as well.
  * Each heart rate feature is ranked within the night, so the trees read "high for this night",
  * not a pulse in beats per minute: that is what carries a model across people and devices.
  * On the 31 sleep-accel nights, each by trees that had not seen the person, the stages [WearSleepEstimator]
@@ -30,6 +33,7 @@ object SleepStageModel {
 
     private val motion by lazy { Trees.decode(SleepStageTreesMotion.DATA) }
     private val heart by lazy { Trees.decode(SleepStageTreesHeart.DATA) }
+    private val count by lazy { Trees.decode(SleepStageTreesCount.DATA) }
 
     /**
      * The stage of each minute in `[onset, end)` of [grid]; a minute that is not [known] (not worn)
@@ -60,14 +64,44 @@ object SleepStageModel {
             end,
             known,
         )
-        val withMotion = moved >= MOTION_SHARE * worn
-        return classify(features, known, withMotion)
+        return classify(features, known, if (moved >= MOTION_SHARE * worn) Model.MOTION else Model.HEART)
     }
 
-    /** Per-minute stages from [features] (rows `[0, end - onset)`), the movement model or the heart rate one. */
-    internal fun classify(features: SleepStageFeatures, known: BooleanArray, withMotion: Boolean): Array<EstimatedStage> {
-        val trees = if (withMotion) motion else heart
-        val columns = if (withMotion) SleepStageFeatures.MOTION_COLUMNS else SleepStageFeatures.HEART_COLUMNS
+    /**
+     * The same for a watch that gives one movement count and one pulse a minute. A minute the watch itself
+     * called awake stays awake, and is to the minutes around it as much movement as the night's most.
+     */
+    internal fun stages(grid: MinuteGrid, onset: Int, end: Int): Array<EstimatedStage>? {
+        require(end > onset) { "the night is empty" }
+        val known = BooleanArray(end - onset) { grid.kinds[onset + it] != SleepMinuteKind.UNMEASURABLE }
+        val worn = known.count { it }
+        val pulsed = known.indices.count { known[it] && !grid.heartRate[onset + it].isNaN() }
+        if (worn == 0 || pulsed < PULSE_SHARE * worn) return null
+        val most = (onset until end).maxOf { grid.movement[it] }
+        val none = FloatArray(grid.size) { Float.NaN }
+        val movement = FloatArray(grid.size) { if (grid.kinds[it] == SleepMinuteKind.AWAKE) most else grid.movement[it] }
+        val input = SleepStageFeatures.Input(movement, grid.heartRate, none, none, none, none)
+        val stages = classify(SleepStageFeatures.of(input, onset, end, known, rankMovement = true), known, Model.COUNT)
+        for (offset in stages.indices) if (grid.kinds[onset + offset] == SleepMinuteKind.AWAKE) stages[offset] = EstimatedStage.AWAKE
+        return stages
+    }
+
+    internal enum class Model(val columns: List<String>) {
+        MOTION(SleepStageFeatures.MOTION_COLUMNS),
+        HEART(SleepStageFeatures.HEART_COLUMNS),
+        COUNT(SleepStageFeatures.COUNT_COLUMNS),
+    }
+
+    private fun treesOf(model: Model) = when (model) {
+        Model.MOTION -> motion
+        Model.HEART -> heart
+        Model.COUNT -> count
+    }
+
+    /** Per-minute stages from [features] (rows `[0, end - onset)`) by [model]'s trees. */
+    internal fun classify(features: SleepStageFeatures, known: BooleanArray, model: Model): Array<EstimatedStage> {
+        val trees = treesOf(model)
+        val columns = model.columns
         val row = DoubleArray(columns.size)
         return Array(known.size) { offset ->
             if (!known[offset]) return@Array EstimatedStage.UNKNOWN
@@ -77,10 +111,9 @@ object SleepStageModel {
     }
 
     /** The trees' raw scores for one row, for the parity test. */
-    internal fun raw(features: SleepStageFeatures, offset: Int, withMotion: Boolean): DoubleArray {
-        val columns = if (withMotion) SleepStageFeatures.MOTION_COLUMNS else SleepStageFeatures.HEART_COLUMNS
-        val row = DoubleArray(columns.size) { features.value(columns[it], offset) }
-        return (if (withMotion) motion else heart).raw(row)
+    internal fun raw(features: SleepStageFeatures, offset: Int, model: Model): DoubleArray {
+        val row = DoubleArray(model.columns.size) { features.value(model.columns[it], offset) }
+        return treesOf(model).raw(row)
     }
 
     private fun argmax(values: DoubleArray): Int {

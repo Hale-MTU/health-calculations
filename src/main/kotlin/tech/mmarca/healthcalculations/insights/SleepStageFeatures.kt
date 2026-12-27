@@ -33,10 +33,16 @@ internal class SleepStageFeatures private constructor(private val columns: Map<S
         )
         val HEART_COLUMNS = MOTION_COLUMNS.filter { it.startsWith("hr") || it == "since_onset_h" }
 
+        /** What a watch with one movement count and one pulse a minute gives: no arm angle, no spread within the minute. */
+        val COUNT_COLUMNS = MOTION_COLUMNS.filter {
+            it.startsWith("mv") || it.startsWith("hr_") || it.startsWith("hrsd_c") || it == "since_onset_h"
+        }
+
         private const val MIN_SPREAD_BPM = 3.0
         private const val SLOPE_MINUTES = 10
 
-        fun of(input: Input, onset: Int, end: Int, known: BooleanArray): SleepStageFeatures {
+        /** With [rankMovement] the movement is ranked within the night too, for a count whose unit is another watch's. */
+        fun of(input: Input, onset: Int, end: Int, known: BooleanArray, rankMovement: Boolean = false): SleepStageFeatures {
             val n = input.movement.size
             val mv = DoubleArray(n) { input.movement[it].toDouble().orZero() }
             val zr = DoubleArray(n) { (input.zAngleMax[it].toDouble() - input.zAngleMin[it].toDouble()).orZero() }
@@ -79,7 +85,8 @@ internal class SleepStageFeatures private constructor(private val columns: Map<S
             val rows = HashMap<String, DoubleArray>()
             for ((name, series) in all) {
                 val inNight = series.copyOfRange(onset, end)
-                rows[name] = if (name.startsWith("hr")) rankWithin(roundedForRank(inNight), known) else inNight
+                val ranked = name.startsWith("hr") || (rankMovement && name.startsWith("mv"))
+                rows[name] = if (ranked) rankWithin(roundedForRank(inNight), known) else inNight
             }
             return SleepStageFeatures(rows)
         }
