@@ -1,6 +1,7 @@
 package tech.mmarca.healthcalculations.insights
 
 import java.time.Instant
+import java.util.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -9,6 +10,7 @@ import org.junit.Test
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.minutes
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.table
 import tech.mmarca.healthcalculations.insights.WearSleepFixtures.worn
+import tech.mmarca.healthcalculations.model.WearSleepMinute
 
 /**
  * The nights that must never exist (a watch on a table, on the charger,
@@ -68,10 +70,81 @@ class WearSleepEstimatorTest {
         assertNull(WearSleepEstimator.estimate(rows))
     }
 
+    /** A day awake with a pulse now and then: movement in half the minutes, few of them measured (power saving). */
+    private fun dayAwake(seed: Long): List<WearSleepMinute> {
+        val random = Random(seed)
+        return minutes(start, 1200) { index, time ->
+            val moving = random.nextBoolean()
+            val row = worn(
+                time,
+                movement = if (moving) 1f + random.nextInt(12) else 0f,
+                heartRate = 74f + random.nextInt(9) - 4,
+                flags = 0,
+                sdG = if (moving) 0.08f else 0.02f,
+                zAngleDelta = if (moving) 4f + 6f * random.nextFloat() else 1f + 2f * random.nextFloat(),
+            )
+            val measured = if (random.nextFloat() < 0.15f) row else row.copy(sampleCount = 0, movement = 0f, zAngleMin = null, zAngleMax = null, zAngleDelta = null)
+            if (index % 40 == 0) measured else measured.withoutPulse()
+        }
+    }
+
+    private fun WearSleepMinute.withoutPulse() = copy(heartRate = null, heartRateSd = null, heartRateSamples = 0)
+
+    @Test
+    fun `the quiet stretches of a day awake are no night when a pulse shows none`() {
+        for (seed in 1L..40L) assertNull("day $seed", WearSleepEstimator.estimate(dayAwake(seed)))
+    }
+
+    @Test
+    fun `without the grant, hours on a table between short wears are no night`() {
+        for ((table, wear) in listOf(110 to 20, 110 to 5, 70 to 5)) {
+            val rows = minutes(start, 5 * (table + wear)) { index, time ->
+                if (index % (table + wear) < table) table(time, heartRateRecording = false)
+                else worn(time, 6f, 0f, flags = 0, sdG = 0.1f).withoutPulse()
+            }
+            assertNull("$table on the table, $wear worn", WearSleepEstimator.estimate(rows))
+        }
+    }
+
+    @Test
+    fun `without a pulse, a sleeper who turns is a night`() {
+        // Awake for an hour and a half, seven and a half hours asleep with a turn every 25 minutes, up again.
+        val rows = minutes(start, 90 + 450 + 60) { index, time ->
+            val asleep = index in 90 until 540
+            val moving = if (asleep) (index - 90) % 25 == 24 else index % 3 != 0
+            worn(time, if (moving) 6f else 0f, 0f, flags = 0, sdG = if (moving) 0.1f else if (asleep) 0.004f else 0.02f, zAngleDelta = if (moving) 6f else if (asleep) 0.2f else 2f)
+                .withoutPulse()
+        }
+
+        val night = WearSleepEstimator.estimate(rows)
+
+        assertNotNull(night)
+        assertTrue(night!!.summary(), night.session.sleepMinutes in 390..470)
+    }
+
+    @Test
+    fun `a pulseless night that no detector finds is the model's own sleep, hours without a turn a gap in it`() {
+        // Two hours asleep with a turn every 12 minutes, 200 minutes without one (a table to the wear state), two more with turns.
+        val rows = minutes(start, 60 + 440 + 60) { index, time ->
+            val asleep = index in 60 until 500
+            val still = index in 180 until 380
+            val moving = if (asleep) !still && index % 12 == 0 else index % 3 != 0
+            worn(time, if (moving) 6f else 0f, 0f, flags = 0, sdG = if (moving) 0.1f else if (asleep) 0.004f else 0.02f, zAngleDelta = if (moving) 6f else if (asleep) 0.2f else 2f)
+                .withoutPulse()
+        }
+
+        val night = WearSleepEstimator.estimate(rows)
+
+        assertNotNull(night)
+        assertEquals(night!!.summary(), SptWindowDetector.Source.SLEEP_WAKE, night.window.source)
+        assertTrue(night.summary(), night.window.length in 400..460)
+        assertTrue(night.summary(), night.session.unknownMinutes in 140..180)
+    }
+
     @Test
     fun `order and duplicates do not change the night`() {
         val rows = WearSleepFixtures.wornNight(start)
-        val shuffled = rows.shuffled(java.util.Random(7)) + rows.take(50)
+        val shuffled = rows.shuffled(Random(7)) + rows.take(50)
 
         assertEquals(WearSleepEstimator.estimate(rows), WearSleepEstimator.estimate(shuffled))
     }
