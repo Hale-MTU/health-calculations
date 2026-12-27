@@ -19,7 +19,7 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  *   pulse must lie clearly under the wearer's waking level; without enough waking minutes to know
  *   that level there is no night either.
  * - Steps make a minute awake. The rest of the stages, and where in the window sleep begins and ends,
- *   are [PulseStageModel]'s.
+ *   are [NightStageModel]'s.
  *
  * Tried on 20 whole days and nights of as many people with a diary (MMASH: Rossi and colleagues 2020,
  * doi:10.3390/data5040091), their pulse thinned to one in 68 seconds: 19 nights found, the onset 31 minutes
@@ -29,9 +29,9 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * evening (151) was taken for a night and one day from 08:00 on (139) was. The window's numbers and the drop
  * were chosen on these nights.
  *
- * The model learned from other people's nights, and none of these: 63% of the 30-second epochs right
- * in four classes, kappa 0.43 (the rules of [SleepStageEstimator] on the same nights: 50%, 0.20). Of what it calls REM
- * 59% is, of deep sleep 42%, with a night's deep sleep 39 minutes off in the mean. Of the time awake in
+ * On those 21 nights, by networks that had not seen the person, 67% of the 30-second epochs are right in four
+ * classes, kappa 0.48 (the rules of [SleepStageEstimator] on 20 of them: 50%, 0.20). Of what it calls REM
+ * 70% is, of deep sleep 45%, with a night's deep sleep 35 minutes off in the mean. Of the time awake in
  * bed it sees a third: the rest reads as sleep.
  *
  * The thresholds not named above are app heuristics. Pure and deterministic.
@@ -120,7 +120,7 @@ object PulseNight {
                 wear = wear,
                 // The defaults leave the stages to the heart rate alone: there is no movement to help.
                 stages = SleepEstimatorConfig(),
-                // Both models are a watch's, with its movement; the stages come from [PulseStageModel] after.
+                // Both models are a watch's, with its movement; the stages come from [NightStageModel] after.
                 sleepWakeModel = false,
                 stageModel = false,
             ),
@@ -143,7 +143,7 @@ object PulseNight {
     }
 
     /**
-     * [session] with [PulseStageModel]'s stages, from its first minutes asleep to its last. The minutes with
+     * [session] with [NightStageModel]'s stages, from its first minutes asleep to its last. The minutes with
      * steps stay awake and those without a tracker on the wrist unknown, as they were. With too little pulse
      * for the model the night keeps the stages it had.
      */
@@ -152,7 +152,7 @@ object PulseNight {
         val end = grid.indexOf(session.end) ?: grid.size
         val pulsed = (onset until end).count { grid.hasPulse(it) }
         if (pulsed < config.minStagedPulseShare * (end - onset)) return session
-        val said = PulseStageModel.stages(grid.heartRate, onset, end) ?: return session
+        val said = NightStageModel.stages(grid.heartRate, null, onset, end) ?: return session
         val stages = said.mapIndexed { index, stage ->
             val at = grid.timeAt(onset + index)
             val before = session.stages.firstOrNull { at >= it.start && at < it.end }?.stage

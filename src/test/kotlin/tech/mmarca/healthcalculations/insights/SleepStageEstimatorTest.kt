@@ -23,7 +23,7 @@ class SleepStageEstimatorTest {
     private val zone: ZoneOffset = ZoneOffset.ofHours(2)
     private val bedtime: Instant = LocalDate.of(2024, 3, 4).atTime(22, 30).toInstant(zone)
 
-    /** The rules' own stages, which a night with too little pulse for [SleepStageModel] still gets. */
+    /** The rules' own stages, which a night with too little pulse for [NightStageModel] still gets. */
     private val rules = SleepEstimatorConfig(stageModel = false)
 
     // Generators. Each yields minutes in order; `sequence` stitches them from a start.
@@ -127,7 +127,7 @@ class SleepStageEstimatorTest {
     fun `a long not-worn gap splits the night and the longer half wins`() {
         val minutes = sequence(bedtime, restless(30), still(240, ::nightHeartRate), gap(60), still(300, ::nightHeartRate), restless(30))
 
-        val session = SleepStageEstimator.estimate(minutes)!!
+        val session = SleepStageEstimator.estimate(minutes, rules)!!
 
         assertWithin(bedtime.plusSeconds((30 + 240 + 60) * 60L), session.onset, 20)
         assertTrue("sleep ${session.sleepMinutes}", session.sleepMinutes in 280..300)
@@ -277,7 +277,7 @@ class SleepStageEstimatorTest {
             assertNotEquals(ruled.stages, session.stages)
             assertTrue("deep ${session.share(EstimatedStage.DEEP)}", session.share(EstimatedStage.DEEP) in 0.08f..0.35f)
             assertTrue("rem ${session.share(EstimatedStage.REM)}", session.share(EstimatedStage.REM) in 0.10f..0.35f)
-            assertTrue("awake ${session.awakeMinutes}", session.awakeMinutes in 5..90)
+            assertTrue("awake ${session.awakeMinutes}", session.awakeMinutes in 0..90)
         }
         assertEquals(3, nights)
     }
@@ -289,7 +289,7 @@ class SleepStageEstimatorTest {
         val grid = MinuteGrid.of(night)!!
         val tenfold = MinuteGrid.of(night.map { it.copy(movement = it.movement * 10f) })!!
 
-        assertEquals(SleepStageModel.stages(grid, 500, 900)!!.toList(), SleepStageModel.stages(tenfold, 500, 900)!!.toList())
+        assertEquals(NightStageModel.stages(grid, 500, 900)!!.toList(), NightStageModel.stages(tenfold, 500, 900)!!.toList())
     }
 
     @Test

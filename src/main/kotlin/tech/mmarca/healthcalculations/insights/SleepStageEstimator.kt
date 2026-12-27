@@ -82,7 +82,7 @@ data class SleepEstimatorConfig(
     val lidsWeight: Float = 0f,
     /** Divides the activity before the LIDS conversion: the Wear OS count is about a fifth of Garmin's. */
     val lidsActivityScale: Float = 1f,
-    /** [SleepStageEstimator.estimate]'s stages from [SleepStageModel], where the night has a pulse; false for the rules'. */
+    /** [SleepStageEstimator.estimate]'s stages from [NightStageModel], where the night has a pulse; false for the rules'. */
     val stageModel: Boolean = true,
 )
 
@@ -90,15 +90,15 @@ data class SleepEstimatorConfig(
  * Estimates one night of sleep from per-minute movement and heart rate, for
  * watches that leave staging to the vendor's servers. Sleep/wake follows
  * actigraphy practice (Cole-Kripke weights, Webster rescoring) and finds the
- * night; [SleepStageModel]'s count trees stage it. Without enough pulse for
- * them the stages are rules': heart rate against its own slow baseline, its
+ * night; [NightStageModel] stages it. Without enough pulse for
+ * it the stages are rules': heart rate against its own slow baseline, its
  * variability, and time-of-night priors. Pure and deterministic: the same
  * minutes always give the same night, so a night can be re-estimated as
  * files arrive.
  *
  * On sleep-accel's 31 nights (Walch et al. 2019), its counts and whole beats
- * put through this and each person's stages by trees that had not seen them,
- * the whole night's kappa against polysomnography is 0.42, the rules' 0.28.
+ * put through this and each person's stages by networks that had not seen
+ * them, the whole night's kappa against polysomnography is 0.53, the rules' 0.28.
  */
 object SleepStageEstimator {
 
@@ -125,7 +125,7 @@ object SleepStageEstimator {
         val block = findBlocks(labels, config)
             .sortedWith(compareByDescending<SleepBlock> { it.sleepCount }.thenBy { it.onset })
             .firstOrNull() ?: return null
-        val modelled = if (config.stageModel) SleepStageModel.stages(grid, block.onset, block.end) else null
+        val modelled = if (config.stageModel) NightStageModel.stages(grid, block.onset, block.end) else null
         return sessionOf(grid, labels, block, config, modelled)
     }
 

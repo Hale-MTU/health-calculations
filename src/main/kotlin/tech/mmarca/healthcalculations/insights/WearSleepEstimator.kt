@@ -11,8 +11,8 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * (a minute the watch was not worn for is a gap to everything after it and
  * can never be sleep), the night's window, sleep or wake per minute
  * ([SleepWakeModel], a model trained on polysomnography that keeps working
- * when the pulse or the movement is missing), then the stages ([SleepStageModel]'s
- * trees where the night has a pulse for them, else the rules). A night without
+ * when the pulse or the movement is missing), then the stages ([NightStageModel]'s
+ * where the night has a pulse for it, else the rules'). A night without
  * a pulse that the window detectors find nothing in is still estimated from the
  * model's sleep.
  * Pure and deterministic: the same rows always give the same night.
@@ -29,7 +29,7 @@ object WearSleepEstimator {
          * movement: on nights without any they tell sleep from wake hardly better than chance.
          */
         val sleepWakeModel: Boolean = true,
-        /** The stages from [SleepStageModel]'s trees rather than the rules, where the night has a pulse for them. */
+        /** The stages from [NightStageModel] rather than the rules, where the night has a pulse for it. */
         val stageModel: Boolean = true,
         /**
          * A night has at least this many minutes of sleep that a watch on a table could not have given:
@@ -114,7 +114,7 @@ object WearSleepEstimator {
         return SptWindowDetector.SptWindow(block.onset, block.end, SptWindowDetector.Source.SLEEP_WAKE)
     }
 
-    /** [session] with [SleepStageModel]'s stages for its worn minutes; null when the trees cannot stage it. */
+    /** [session] with [NightStageModel]'s stages for its worn minutes; null when it cannot stage the night. */
     private fun restaged(grid: WearMinuteGrid, session: EstimatedSleepSession): EstimatedSleepSession? {
         val onset = grid.indexOf(session.onset) ?: return null
         val end = grid.indexOf(session.end) ?: grid.size
@@ -124,7 +124,7 @@ object WearSleepEstimator {
             session.stages.firstOrNull { !at.isBefore(it.start) && at.isBefore(it.end) }?.stage
                 .let { it != null && it != EstimatedStage.UNKNOWN }
         }
-        val stages = SleepStageModel.stages(grid, onset, end, known) ?: return null
+        val stages = NightStageModel.stages(grid, onset, end, known) ?: return null
         val spans = mutableListOf<EstimatedStageSpan>()
         var runStart = 0
         for (index in 1..stages.size) {
