@@ -9,14 +9,15 @@ import java.util.Base64
  * minute of the night, deep, light, REM or awake, and so how much of it was sleep.
  *
  * Trained on polysomnography-labelled nights (sleep-accel: Walch et al. 2019, SLEEP 42(12),
- * doi:10.1093/sleep/zsz180; DREAMT: Wang, Yang, Shetty & Dunn, PhysioNet, version 2.2.0) whose
+ * doi:10.1093/sleep/zsz180; each model's file names all its sets) whose
  * raw acceleration ran through the watch's own minute aggregation. Two models:
- * - [SleepStageTreesMotion]: movement, arm angle and heart rate, for a night with movement. Trained on both sets.
- * - [SleepStageTreesHeart]: heart rate alone, for a night without it. Trained on sleep-accel only.
+ * - [SleepStageTreesMotion]: movement, arm angle and heart rate, for a night with movement.
+ * - [SleepStageTreesHeart]: heart rate alone, for a night without it.
  * Each heart rate feature is ranked within the night, so the trees read "high for this night",
  * not a pulse in beats per minute: that is what carries a model across people and devices.
- * Checked against Samsung Health's stages on one wearer's Galaxy Watch nights (Cohen's kappa
- * 0.48 with movement over 3 held-out nights, 0.40 heart rate only over 28, against 0.28-0.30 for the rules).
+ * On the 31 sleep-accel nights, each by trees that had not seen the person, the stages [WearSleepEstimator]
+ * gives with them reach a Cohen's kappa of 0.42 with movement and heart rate, against 0.31 with the rules.
+ * How they are trained and tested is in Hale-MTU/sleep-models.
  * The thresholds below (when a night counts as having movement or a pulse) are app heuristics.
  */
 object SleepStageModel {

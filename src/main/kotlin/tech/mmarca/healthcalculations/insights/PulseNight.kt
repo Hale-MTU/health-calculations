@@ -128,6 +128,9 @@ object PulseNight {
                 ),
                 // The defaults leave the stages to the heart rate alone: there is no movement to help.
                 stages = SleepEstimatorConfig(),
+                // Both models are a watch's, with its movement; the stages come from [PulseStageModel] after.
+                sleepWakeModel = false,
+                stageModel = false,
             ),
         ) ?: return Result.None(Reason.NO_WINDOW)
         val session = found.session

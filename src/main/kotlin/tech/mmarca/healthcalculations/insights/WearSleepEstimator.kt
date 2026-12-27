@@ -24,6 +24,11 @@ object WearSleepEstimator {
         val window: SptWindowDetector.Config = SptWindowDetector.Config(),
         /** LIDS joins the staging: the Wear OS count is about a fifth of Garmin's, hence the scale. */
         val stages: SleepEstimatorConfig = SleepEstimatorConfig(lidsWeight = 0.3f, lidsActivityScale = 0.2f),
+        /**
+         * Sleep or wake from [SleepWakeModel]'s trees rather than [SleepWakeScorer]'s rules. The trees need the
+         * movement: on nights without any they tell sleep from wake hardly better than chance.
+         */
+        val sleepWakeModel: Boolean = true,
         /** The stages from [SleepStageModel]'s trees rather than the rules, where the night has a pulse for them. */
         val stageModel: Boolean = true,
         /**
@@ -62,7 +67,7 @@ object WearSleepEstimator {
         val wear = WearStateDetector.detect(grid, config.wear)
         if (wear.wornMinutes < config.window.minWornMinutes) return null
         val detected = SptWindowDetector.detect(grid, wear, config.window)
-        val labels = SleepWakeModel.labels(grid, wear, detected)
+        val labels = if (config.sleepWakeModel) SleepWakeModel.labels(grid, wear, detected) else SleepWakeScorer.score(grid, wear)
         val minutes = List(grid.size) { index ->
             val kind = when {
                 !wear.isWorn(index) -> SleepMinuteKind.UNMEASURABLE

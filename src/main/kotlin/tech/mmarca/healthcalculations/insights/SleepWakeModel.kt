@@ -7,8 +7,7 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
 /**
  * Sleep or wake per minute of a Wear OS night: gradient-boosted trees over
  * [SleepWakeFeatures], trained on polysomnography nights of several devices
- * (DREAMT's Empatica E4, the Apple Watch of Walch 2019, the GENEActiv of the
- * Newcastle 2015 set) and on copies of them with the heart rate, the
+ * ([SleepWakeModelTrees] names the sets) and on copies of them with the heart rate, the
  * accelerometer or both thinned the way a Wear OS watch thins them in power
  * saving or without a grant. It replaced [SleepWakeScorer] in
  * [WearSleepEstimator]: with every sensor it agrees a little better with
@@ -23,7 +22,7 @@ import tech.mmarca.healthcalculations.model.SleepMinuteKind
  * gap, one with the screen in use is wake ([forcedAwake]).
  *
  * The trees are generated ([SleepWakeModelTrees]); how they are trained and
- * checked is in `tools/sleep-model/README.md`.
+ * checked is in `sleep-wake` of Hale-MTU/sleep-models.
  */
 object SleepWakeModel {
 
