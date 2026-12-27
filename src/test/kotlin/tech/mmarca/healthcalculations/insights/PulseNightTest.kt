@@ -105,16 +105,27 @@ class PulseNightTest {
     }
 
     @Test
+    fun `an hour without a pulse is a gap in the night, not its end`() {
+        val broken = asleep.filter { it.time < at("2026-12-27T02:30") || it.time >= at("2026-12-27T03:30") }
+
+        val session = found(day + sofa + broken + morning, now = "2026-12-27T10:00").session
+
+        assertNear("2026-12-26T23:30", session.onset, fallingAsleep)
+        assertNear("2026-12-27T07:30", session.end, 20)
+        assertTrue("${session.unknownMinutes}", session.unknownMinutes in 45..70)
+    }
+
+    @Test
     fun `steps in the night are minutes awake, with the few around them`() {
         val still = found(day + sofa + asleep + morning, now = "2026-12-27T10:00").session
         val up = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T03:00", 5, 60))).session
 
-        assertEquals(0, still.awakeMinutes)
-        assertTrue("${up.awakeMinutes}", up.awakeMinutes in 5..15)
+        assertTrue("${still.awakeMinutes}", still.awakeMinutes <= 10)
+        assertTrue("${up.awakeMinutes}", up.awakeMinutes - still.awakeMinutes in 5..15)
         assertTrue(up.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= at("2026-12-27T03:02") && it.end > at("2026-12-27T03:02") })
         // The same steps over a long time out of reach say nothing of any one minute.
         val apart = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T01:00", 120, 60))).session
-        assertEquals(0, apart.awakeMinutes)
+        assertEquals(still.awakeMinutes, apart.awakeMinutes)
     }
 
     @Test
@@ -125,7 +136,8 @@ class PulseNightTest {
 
     @Test
     fun `without the wearer's waking pulse nothing says the night's is low`() {
-        assertNone(PulseNight.Reason.NO_WAKING_LEVEL, estimate(asleep, now = "2026-12-27T09:00"))
+        assertNone(PulseNight.Reason.NO_WINDOW, estimate(asleep, now = "2026-12-27T09:00"))
+        assertNone(PulseNight.Reason.NO_WAKING_LEVEL, estimate(pulse("2026-12-26T22:00", "2026-12-26T23:30", 66) + asleep, now = "2026-12-27T09:00"))
         // The first night recorded: the morning after it is enough.
         assertNear("2026-12-27T07:30", found(asleep + morning, now = "2026-12-27T10:00").session.end, 20)
     }

@@ -62,11 +62,16 @@ object WearSleepEstimator {
         }
     }
 
-    fun estimate(rows: List<WearSleepMinute>, config: Config = Config()): Night? {
+    /** The night in [rows], in the window [windowOf] finds: [SptWindowDetector]'s, unless the caller has a better way for its rows. */
+    fun estimate(
+        rows: List<WearSleepMinute>,
+        config: Config = Config(),
+        windowOf: (WearMinuteGrid, WearStates) -> SptWindowDetector.SptWindow? = { grid, wear -> SptWindowDetector.detect(grid, wear, config.window) },
+    ): Night? {
         val grid = WearMinuteGrid.of(rows) ?: return null
         val wear = WearStateDetector.detect(grid, config.wear)
         if (wear.wornMinutes < config.window.minWornMinutes) return null
-        val detected = SptWindowDetector.detect(grid, wear, config.window)
+        val detected = windowOf(grid, wear)
         val labels = if (config.sleepWakeModel) SleepWakeModel.labels(grid, wear, detected) else SleepWakeScorer.score(grid, wear)
         val minutes = List(grid.size) { index ->
             val kind = when {
