@@ -36,6 +36,12 @@ object WearSleepEstimator {
          * with a pulse, or outside [WearStateDetector.motionlessWithoutPulse]. App heuristic.
          */
         val minCertainSleepMinutes: Int = 40,
+        /**
+         * The wrist has to be still in this share of the night's minutes with movement recorded, or it is no night:
+         * [NightStageModel] only knows how a minute compares with the others, and takes an evening of fidgeting for a
+         * night like any. On 75 nights of sleep-accel and BIDSleep it was still in 72% of them at least. App heuristic.
+         */
+        val minStillShare: Float = 0.5f,
     )
 
     /**
@@ -87,6 +93,7 @@ object WearSleepEstimator {
         val motionless = WearStateDetector.motionlessWithoutPulse(grid, wear, config.wear)
         val certainSleep = (window.onset until window.end).count { labels[it] == SleepLabels.Sleep && !motionless[it] }
         if (certainSleep < config.minCertainSleepMinutes) return null
+        if (!restful(grid, wear, ruled, config)) return null
         val session = if (config.stageModel) restaged(grid, ruled) ?: ruled else ruled
         return Night(
             session,
@@ -112,6 +119,12 @@ object WearSleepEstimator {
         val pulses = (block.onset until block.end).count { grid.hasPulse(it) }
         if (pulses >= config.window.onsetPulseMinSamples) return null
         return SptWindowDetector.SptWindow(block.onset, block.end, SptWindowDetector.Source.SLEEP_WAKE)
+    }
+
+    private fun restful(grid: WearMinuteGrid, wear: WearStates, session: EstimatedSleepSession, config: Config): Boolean {
+        val onset = grid.indexOf(session.onset) ?: return true
+        val recorded = (onset until (grid.indexOf(session.end) ?: grid.size)).filter { wear.isWorn(it) && grid.sampleCount[it] > 0 }
+        return recorded.count { grid.movement[it] < STILL } >= config.minStillShare * recorded.size
     }
 
     /** [session] with [NightStageModel]'s stages for its worn minutes; null when it cannot stage the night. */
@@ -140,4 +153,7 @@ object WearSleepEstimator {
             unknownMinutes = stages.count { it == EstimatedStage.UNKNOWN },
         )
     }
+
+    /** Less movement than this in a minute is none: a turn in bed counts several. */
+    private const val STILL = 1f
 }
