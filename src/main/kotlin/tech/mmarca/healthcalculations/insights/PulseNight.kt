@@ -18,6 +18,8 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  *   charger, or in a morning at a desk. So one that ends in the evening is no night, and the night's
  *   pulse must lie clearly under the wearer's waking level; without enough waking minutes to know
  *   that level there is no night either.
+ * - A phone in the wearer's hand ends the night too ([PhoneUse]): after the alarm the pulse can stay as low
+ *   as it was asleep for an hour, and the night would run on. Its stages are left to [PhoneUse.applied].
  * - Steps make a minute awake. The rest of the stages, and where in the window sleep begins and ends,
  *   are [NightStageModel]'s.
  *
@@ -95,7 +97,7 @@ object PulseNight {
     fun readFrom(night: LocalDate, offset: ZoneOffset, config: Config = Config()): Instant =
         sleepNightWindow(night, offset).first - config.wakingLookback
 
-    /** The night that ended on [night], from what was recorded up to [now]. */
+    /** The night that ended on [night], from what was recorded up to [now], and the [uses] of the wearer's phone. */
     fun estimate(
         pulses: List<HeartRateSample>,
         walked: List<Walked>,
@@ -103,6 +105,7 @@ object PulseNight {
         offset: ZoneOffset,
         now: Instant,
         config: Config = Config(),
+        uses: List<PhoneUse.Use> = emptyList(),
     ): Result {
         val (from, to) = sleepNightWindow(night, offset)
         val until = minOf(now, to)
@@ -113,7 +116,7 @@ object PulseNight {
         val grid = WearMinuteGrid.of(rows) ?: return Result.None(Reason.NO_PULSE)
         val wear = WearStateDetector.Config(pulseGapToleranceMinutes = config.pulseGapToleranceMinutes)
         if (WearStateDetector.detect(grid, wear).wornMinutes == 0) return Result.None(Reason.NO_PULSE)
-        val window = windowOf(byMinute, walked, from - config.wakingLookback, grid, config) ?: return Result.None(Reason.NO_WINDOW)
+        val window = windowOf(byMinute, walked, uses, from - config.wakingLookback, grid, config) ?: return Result.None(Reason.NO_WINDOW)
         val found = WearSleepEstimator.estimate(
             rows,
             WearSleepEstimator.Config(
@@ -181,13 +184,23 @@ object PulseNight {
     }
 
     /** [PulseNightWindow]'s window on [grid], found with what was recorded from [since] on, the day before the night too. */
-    private fun windowOf(byMinute: Map<Long, Float>, walked: List<Walked>, since: Instant, grid: WearMinuteGrid, config: Config): SptWindowDetector.SptWindow? {
+    private fun windowOf(
+        byMinute: Map<Long, Float>,
+        walked: List<Walked>,
+        uses: List<PhoneUse.Use>,
+        since: Instant,
+        grid: WearMinuteGrid,
+        config: Config,
+    ): SptWindowDetector.SptWindow? {
         val first = minuteOf(since)
         val before = (minuteOf(grid.timeAt(0)) - first).toInt()
         val pulse = FloatArray(before + grid.size) { byMinute[first + it] ?: Float.NaN }
         val steps = FloatArray(pulse.size)
         for (stretch in walked) spread(stretch, first, steps)
-        val found = PulseNightWindow.find(pulse, steps, before, config.window) ?: return null
+        val alone = PulseNightWindow.find(pulse, steps, before, config.window) ?: return null
+        val inHand = PulseNightWindow.find(pulse, steps, before, config.window, awake(uses, first, pulse.size))
+        // A phone that leaves less than half of the night was in someone else's hand.
+        val found = inHand?.takeIf { it.count() >= PHONE_LEAVES * alone.count() } ?: alone
         return SptWindowDetector.SptWindow(found.first - before, found.last + 1 - before, SptWindowDetector.Source.HEART_RATE)
     }
 
@@ -228,6 +241,18 @@ object PulseNight {
         }
     }
 
+    /** Which of the [size] minutes from [first] on the phone was in use in: of each of [uses] as much as [PhoneUse] counts. */
+    private fun awake(uses: List<PhoneUse.Use>, first: Long, size: Int): BooleanArray {
+        val awake = BooleanArray(size)
+        val counted = PhoneUse.Config().longestUse
+        for (use in uses) {
+            if (use.to <= use.from) continue
+            val last = minuteOf(minOf(use.to, use.from + counted).minusMillis(1))
+            for (minute in maxOf(minuteOf(use.from), first)..minOf(last, first + size - 1)) awake[(minute - first).toInt()] = true
+        }
+        return awake
+    }
+
     /** Adds [stretch]'s steps to the minutes it covers, evenly: nobody knows when in it they were taken. */
     private fun spread(stretch: Walked, first: Long, steps: FloatArray) {
         val seconds = Duration.between(stretch.from, stretch.to).seconds
@@ -247,6 +272,7 @@ object PulseNight {
     private fun timeOf(minute: Long): Instant = Instant.ofEpochSecond(minute * SECONDS_PER_MINUTE)
 
     private const val SECONDS_PER_MINUTE = 60L
+    private const val PHONE_LEAVES = 0.5f
     private val ASLEEP = setOf(EstimatedStage.LIGHT, EstimatedStage.DEEP, EstimatedStage.REM)
     private val PULSE_RECORDED = WearMinuteFlags(WearMinuteFlags.HR_RECORDING)
     private val NO_AXES = FloatArray(3)

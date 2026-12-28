@@ -9,6 +9,8 @@ package tech.mmarca.healthcalculations.insights
  * pulse, a dream that raised it or a walk to the kitchen costs a night a little, and does not end it, as it
  * does where every minute must be low in itself ([SptWindowDetector.heartRateWindow], Posa and colleagues
  * 2022). A morning in bed with the pulse up again ends it all the same, and so do the steps of getting up.
+ * Where the wearer is known to be awake, a minute speaks against as loud as one can, whatever the pulse:
+ * in the first hour after an alarm, sitting still, it often stays as low as it was asleep.
  *
  * The method and its numbers are app heuristics, chosen on whole days with diaries (MMASH: Rossi and
  * colleagues 2020, doi:10.3390/data5040091) and on polysomnography nights with the day before (sleep-accel).
@@ -39,10 +41,17 @@ object PulseNightWindow {
 
     /**
      * The window as indices `[first, last]` into [pulse], a rate a minute or NaN, with the [steps] of the same
-     * minutes. The night begins at [from] or later; what is before tells the wearer's range. Null without one.
+     * minutes, and the minutes known to be [awake]. The night begins at [from] or later; what is before tells
+     * the wearer's range. Null without one.
      */
-    fun find(pulse: FloatArray, steps: FloatArray, from: Int, config: Config = Config()): IntRange? {
-        require(pulse.size == steps.size) { "a pulse and steps for the same minutes" }
+    fun find(
+        pulse: FloatArray,
+        steps: FloatArray,
+        from: Int,
+        config: Config = Config(),
+        awake: BooleanArray = BooleanArray(pulse.size),
+    ): IntRange? {
+        require(pulse.size == steps.size && pulse.size == awake.size) { "a pulse, steps and time awake for the same minutes" }
         val drawn = lined(pulse, config.lineMinutes)
         val rate = SptWindowDetector.rollingMedian(drawn, config.medianHalf).also { for (i in it.indices) if (drawn[i].isNaN()) it[i] = Float.NaN }
         if (rate.count { !it.isNaN() } < config.minPulseMinutes) return null
@@ -59,8 +68,12 @@ object PulseNightWindow {
                 sum = 0f
                 start = index
             }
-            sum += if (rate[index].isNaN()) config.unknownMinute else ((middle - rate[index]) / config.fullBpm).coerceIn(-1f, 1f)
-            if (around(steps, index, config.stepMinutes) >= config.walkingSteps) sum -= 1f
+            sum += when {
+                awake[index] -> -1f
+                rate[index].isNaN() -> config.unknownMinute
+                else -> ((middle - rate[index]) / config.fullBpm).coerceIn(-1f, 1f)
+            }
+            if (awake[index] || around(steps, index, config.stepMinutes) >= config.walkingSteps) sum -= 1f
             if (sum > best) {
                 best = sum
                 found = start..index
