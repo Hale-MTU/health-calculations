@@ -70,6 +70,11 @@ class WearSleepEstimatorTest {
         assertNull(WearSleepEstimator.estimate(rows))
     }
 
+    @Test
+    fun `an evening of fidgeting is no night, however alike its minutes are`() {
+        assertNull(WearSleepEstimator.estimate(minutes(start, 600) { _, time -> worn(time, movement = 12f, heartRate = 75f) }))
+    }
+
     /** A day awake with a pulse now and then: movement in half the minutes, few of them measured (power saving). */
     private fun dayAwake(seed: Long): List<WearSleepMinute> {
         val random = Random(seed)

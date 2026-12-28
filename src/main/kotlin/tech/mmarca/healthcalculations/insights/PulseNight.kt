@@ -13,27 +13,28 @@ import tech.mmarca.healthcalculations.model.WearSleepMinute
  * A night from a pulse about once a minute and the steps, for a tracker that hands over no
  * movement: [WearSleepEstimator]'s pipeline with what such a recording can tell it.
  *
- * - The night's window is the heart rate method's alone (Posa and colleagues 2022, PMC9106748; see
- *   [SptWindowDetector]). The share of the recording expected asleep follows its length, between the
- *   paper's own two: 0.325 of a day, 0.80 of a night.
+ * - The night's window is [PulseNightWindow]'s, from the pulse and the steps of the night and the day before.
  * - A lowest stretch there always is, also in an evening on a sofa before the tracker went on its
  *   charger, or in a morning at a desk. So one that ends in the evening is no night, and the night's
  *   pulse must lie clearly under the wearer's waking level; without enough waking minutes to know
  *   that level there is no night either.
+ * - A phone in the wearer's hand ends the night too ([PhoneUse]): after the alarm the pulse can stay as low
+ *   as it was asleep for an hour, and the night would run on. Its stages are left to [PhoneUse.applied].
  * - Steps make a minute awake. The rest of the stages, and where in the window sleep begins and ends,
- *   are [PulseStageModel]'s.
+ *   are [NightStageModel]'s.
  *
- * Tried on the 31 polysomnography nights of Walch 2019 (sleep-accel), their pulse thinned to one in
- * 68 seconds and the days before them, sampled every few minutes, drawn on a line. Of the 25 that
- * were recorded whole and with a day before, 20 were found: the onset 4 minutes early in the median
- * (21 off in the mean), the end 1 late (19 off). With the same people's nights cut out, no evening
- * (92) and no morning (111) was taken for one, though only 18 of them held a stretch long enough to
- * be. The level and the drop were chosen on these nights.
+ * Tried on 20 whole days and nights of as many people with a diary (MMASH: Rossi and colleagues 2020,
+ * doi:10.3390/data5040091), their pulse thinned to one in 68 seconds: 19 nights found, the onset 31 minutes
+ * off in the mean and the end 35. And on the 31 polysomnography nights of Walch 2019 (sleep-accel), the days
+ * before them, sampled every few minutes, drawn on a line: 23 found, the others mostly cut short or without
+ * a day before; the onset 18 minutes off in the mean, the end 16. With the same people's nights cut out, no
+ * evening (151) was taken for a night and one day from 08:00 on (139) was. The window's numbers and the drop
+ * were chosen on these nights.
  *
- * The model learned from other people's nights, and none of these: 63% of the 30-second epochs right
- * in four classes, kappa 0.43 (the rules of [SleepStageEstimator] on the same nights: 50%, 0.20). Of what it calls REM
- * 59% is, of deep sleep 42%, with a night's deep sleep 39 minutes off in the mean. Of the time awake in
- * bed it sees a third: the rest reads as sleep.
+ * On those 23 nights, by networks that had not seen the person, 66% of the 30-second epochs are right in four
+ * classes, kappa 0.47 (the rules of [SleepStageEstimator] on 20 of them: 50%, 0.20). Of what it calls REM
+ * 72% is, of deep sleep 43%, with a night's deep sleep 46 minutes off in the mean. Of the time awake in
+ * bed it sees four tenths: the rest reads as sleep.
  *
  * The thresholds not named above are app heuristics. Pure and deterministic.
  */
@@ -45,10 +46,7 @@ object PulseNight {
     data class Config(
         /** A pulse missing for no longer than this is one the tracker was unsure of, or out of reach with, not a bare wrist. */
         val pulseGapToleranceMinutes: Int = 10,
-        /** 0.325 of a day, as in the paper. */
-        val expectedSleepMinutes: Int = 468,
-        val minSleepShare: Float = 0.325f,
-        val maxSleepShare: Float = 0.80f,
+        val window: PulseNightWindow.Config = PulseNightWindow.Config(),
         /** A lowest stretch that ends before this hour is an evening the tracker came off after. */
         val earliestEndHour: Int = 3,
         /** The hours the waking level is read in, outside the night, and how many of their minutes it takes. */
@@ -58,7 +56,7 @@ object PulseNight {
         /** Where in the waking pulses, sorted, the level sits: the wearer at rest, not on the move. */
         val wakingQuantile: Float = 0.35f,
         /** How far under the waking level the night's median pulse must lie. */
-        val dropBpm: Float = 8f,
+        val dropBpm: Float = 5f,
         /** How long before the night's window the waking level is read from. */
         val wakingLookback: Duration = Duration.ofHours(12),
         /** The share of the night's minutes with a pulse the stages take. The nights the model learned from all had it. */
@@ -99,7 +97,7 @@ object PulseNight {
     fun readFrom(night: LocalDate, offset: ZoneOffset, config: Config = Config()): Instant =
         sleepNightWindow(night, offset).first - config.wakingLookback
 
-    /** The night that ended on [night], from what was recorded up to [now]. */
+    /** The night that ended on [night], from what was recorded up to [now], and the [uses] of the wearer's phone. */
     fun estimate(
         pulses: List<HeartRateSample>,
         walked: List<Walked>,
@@ -107,6 +105,7 @@ object PulseNight {
         offset: ZoneOffset,
         now: Instant,
         config: Config = Config(),
+        uses: List<PhoneUse.Use> = emptyList(),
     ): Result {
         val (from, to) = sleepNightWindow(night, offset)
         val until = minOf(now, to)
@@ -116,23 +115,19 @@ object PulseNight {
         val rows = rows(byMinute, walked, from, until, offset)
         val grid = WearMinuteGrid.of(rows) ?: return Result.None(Reason.NO_PULSE)
         val wear = WearStateDetector.Config(pulseGapToleranceMinutes = config.pulseGapToleranceMinutes)
-        val worn = WearStateDetector.detect(grid, wear).wornMinutes
-        if (worn == 0) return Result.None(Reason.NO_PULSE)
+        if (WearStateDetector.detect(grid, wear).wornMinutes == 0) return Result.None(Reason.NO_PULSE)
+        val window = windowOf(byMinute, walked, uses, from - config.wakingLookback, grid, config) ?: return Result.None(Reason.NO_WINDOW)
         val found = WearSleepEstimator.estimate(
             rows,
             WearSleepEstimator.Config(
                 wear = wear,
-                window = SptWindowDetector.Config(
-                    heartRateQuantile = (config.expectedSleepMinutes.toFloat() / worn).coerceIn(config.minSleepShare, config.maxSleepShare),
-                    maxOnsetExtensionMinutes = 0,
-                ),
                 // The defaults leave the stages to the heart rate alone: there is no movement to help.
                 stages = SleepEstimatorConfig(),
-                // Both models are a watch's, with its movement; the stages come from [PulseStageModel] after.
+                // Both models are a watch's, with its movement; the stages come from [NightStageModel] after.
                 sleepWakeModel = false,
                 stageModel = false,
             ),
-        ) ?: return Result.None(Reason.NO_WINDOW)
+        ) { _, _ -> window } ?: return Result.None(Reason.NO_WINDOW)
         val session = found.session
         if (session.inProgress && now < to) return Result.None(Reason.RUNS_ON)
 
@@ -151,7 +146,7 @@ object PulseNight {
     }
 
     /**
-     * [session] with [PulseStageModel]'s stages, from its first minutes asleep to its last. The minutes with
+     * [session] with [NightStageModel]'s stages, from its first minutes asleep to its last. The minutes with
      * steps stay awake and those without a tracker on the wrist unknown, as they were. With too little pulse
      * for the model the night keeps the stages it had.
      */
@@ -160,7 +155,7 @@ object PulseNight {
         val end = grid.indexOf(session.end) ?: grid.size
         val pulsed = (onset until end).count { grid.hasPulse(it) }
         if (pulsed < config.minStagedPulseShare * (end - onset)) return session
-        val said = PulseStageModel.stages(grid.heartRate, onset, end) ?: return session
+        val said = NightStageModel.stages(grid.heartRate, null, onset, end) ?: return session
         val stages = said.mapIndexed { index, stage ->
             val at = grid.timeAt(onset + index)
             val before = session.stages.firstOrNull { at >= it.start && at < it.end }?.stage
@@ -186,6 +181,27 @@ object PulseNight {
             awakeMinutes = kept.count { it == EstimatedStage.AWAKE },
             unknownMinutes = kept.count { it == EstimatedStage.UNKNOWN },
         )
+    }
+
+    /** [PulseNightWindow]'s window on [grid], found with what was recorded from [since] on, the day before the night too. */
+    private fun windowOf(
+        byMinute: Map<Long, Float>,
+        walked: List<Walked>,
+        uses: List<PhoneUse.Use>,
+        since: Instant,
+        grid: WearMinuteGrid,
+        config: Config,
+    ): SptWindowDetector.SptWindow? {
+        val first = minuteOf(since)
+        val before = (minuteOf(grid.timeAt(0)) - first).toInt()
+        val pulse = FloatArray(before + grid.size) { byMinute[first + it] ?: Float.NaN }
+        val steps = FloatArray(pulse.size)
+        for (stretch in walked) spread(stretch, first, steps)
+        val alone = PulseNightWindow.find(pulse, steps, before, config.window) ?: return null
+        val inHand = PulseNightWindow.find(pulse, steps, before, config.window, awake(uses, first, pulse.size))
+        // A phone that leaves less than half of the night was in someone else's hand.
+        val found = inHand?.takeIf { it.count() >= PHONE_LEAVES * alone.count() } ?: alone
+        return SptWindowDetector.SptWindow(found.first - before, found.last + 1 - before, SptWindowDetector.Source.HEART_RATE)
     }
 
     /**
@@ -225,6 +241,18 @@ object PulseNight {
         }
     }
 
+    /** Which of the [size] minutes from [first] on the phone was in use in: of each of [uses] as much as [PhoneUse] counts. */
+    private fun awake(uses: List<PhoneUse.Use>, first: Long, size: Int): BooleanArray {
+        val awake = BooleanArray(size)
+        val counted = PhoneUse.Config().longestUse
+        for (use in uses) {
+            if (use.to <= use.from) continue
+            val last = minuteOf(minOf(use.to, use.from + counted).minusMillis(1))
+            for (minute in maxOf(minuteOf(use.from), first)..minOf(last, first + size - 1)) awake[(minute - first).toInt()] = true
+        }
+        return awake
+    }
+
     /** Adds [stretch]'s steps to the minutes it covers, evenly: nobody knows when in it they were taken. */
     private fun spread(stretch: Walked, first: Long, steps: FloatArray) {
         val seconds = Duration.between(stretch.from, stretch.to).seconds
@@ -244,6 +272,7 @@ object PulseNight {
     private fun timeOf(minute: Long): Instant = Instant.ofEpochSecond(minute * SECONDS_PER_MINUTE)
 
     private const val SECONDS_PER_MINUTE = 60L
+    private const val PHONE_LEAVES = 0.5f
     private val ASLEEP = setOf(EstimatedStage.LIGHT, EstimatedStage.DEEP, EstimatedStage.REM)
     private val PULSE_RECORDED = WearMinuteFlags(WearMinuteFlags.HR_RECORDING)
     private val NO_AXES = FloatArray(3)

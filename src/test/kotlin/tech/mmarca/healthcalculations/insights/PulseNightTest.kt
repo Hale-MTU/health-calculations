@@ -34,11 +34,22 @@ class PulseNightTest {
     private val asleep = pulse("2026-12-26T23:30", "2026-12-27T07:30", 52, swing = 4)
     private val morning = pulse("2026-12-27T07:30", "2026-12-27T10:00", 76, swing = 8)
 
-    private fun estimate(pulses: List<HeartRateSample>, now: String, walked: List<PulseNight.Walked> = emptyList()) =
-        PulseNight.estimate(pulses, walked, night, offset, at(now))
+    private fun used(from: String, to: String) = PhoneUse.Use(at(from), at(to))
 
-    private fun found(pulses: List<HeartRateSample>, now: String, walked: List<PulseNight.Walked> = emptyList()): PulseNight.Result.Found {
-        val result = estimate(pulses, now, walked)
+    private fun estimate(
+        pulses: List<HeartRateSample>,
+        now: String,
+        walked: List<PulseNight.Walked> = emptyList(),
+        uses: List<PhoneUse.Use> = emptyList(),
+    ) = PulseNight.estimate(pulses, walked, night, offset, at(now), uses = uses)
+
+    private fun found(
+        pulses: List<HeartRateSample>,
+        now: String,
+        walked: List<PulseNight.Walked> = emptyList(),
+        uses: List<PhoneUse.Use> = emptyList(),
+    ): PulseNight.Result.Found {
+        val result = estimate(pulses, now, walked, uses)
         assertTrue("$result", result is PulseNight.Result.Found)
         return result as PulseNight.Result.Found
     }
@@ -94,6 +105,31 @@ class PulseNightTest {
     }
 
     @Test
+    fun `a wearer up with the phone and a pulse still low has slept, and the night stays over`() {
+        val still = day + sofa + asleep + pulse("2026-12-27T07:30", "2026-12-27T09:30", 52, swing = 4)
+        val uses = listOf(used("2026-12-27T07:37", "2026-12-27T07:39"), used("2026-12-27T07:40", "2026-12-27T08:00"), used("2026-12-27T08:11", "2026-12-27T08:27"))
+
+        assertNone(PulseNight.Reason.RUNS_ON, estimate(still, now = "2026-12-27T08:30"))
+        assertNone(PulseNight.Reason.RUNS_ON, estimate(still, now = "2026-12-27T08:10", uses = uses.take(2)))
+        for (now in listOf("2026-12-27T08:30", "2026-12-27T09:00", "2026-12-27T09:30")) {
+            assertNear("2026-12-27T07:37", found(still, now, uses = uses).session.end, 10)
+        }
+    }
+
+    @Test
+    fun `the phone in use in the night does not end it, and one in use all night is not the wearer's`() {
+        val pulses = day + sofa + asleep + morning
+        val alone = found(pulses, now = "2026-12-27T10:00").session
+
+        val woken = found(pulses, now = "2026-12-27T10:00", uses = listOf(used("2026-12-27T03:00", "2026-12-27T03:25"))).session
+        assertEquals(alone.onset to alone.end, woken.onset to woken.end)
+
+        val anothers = (0..7).map { used("2026-12-27T0$it:00", "2026-12-27T0$it:50") }
+        val beside = found(pulses, now = "2026-12-27T10:00", uses = anothers).session
+        assertEquals(alone.onset to alone.end, beside.onset to beside.end)
+    }
+
+    @Test
     fun `a pulse the tracker was not sure of for some minutes does not break the night`() {
         val gaps = listOf("2026-12-27T01:10", "2026-12-27T03:00", "2026-12-27T05:40").map { at(it) }
         val broken = asleep.filter { beat -> gaps.none { beat.time >= it && beat.time < it.plusSeconds(480) } }
@@ -105,16 +141,27 @@ class PulseNightTest {
     }
 
     @Test
+    fun `an hour without a pulse is a gap in the night, not its end`() {
+        val broken = asleep.filter { it.time < at("2026-12-27T02:30") || it.time >= at("2026-12-27T03:30") }
+
+        val session = found(day + sofa + broken + morning, now = "2026-12-27T10:00").session
+
+        assertNear("2026-12-26T23:30", session.onset, fallingAsleep)
+        assertNear("2026-12-27T07:30", session.end, 20)
+        assertTrue("${session.unknownMinutes}", session.unknownMinutes in 45..70)
+    }
+
+    @Test
     fun `steps in the night are minutes awake, with the few around them`() {
         val still = found(day + sofa + asleep + morning, now = "2026-12-27T10:00").session
         val up = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T03:00", 5, 60))).session
 
-        assertEquals(0, still.awakeMinutes)
-        assertTrue("${up.awakeMinutes}", up.awakeMinutes in 5..15)
-        assertTrue(up.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= at("2026-12-27T03:02") && it.end > at("2026-12-27T03:02") })
+        val awakeAtThree = { night: EstimatedSleepSession -> night.stages.any { it.stage == EstimatedStage.AWAKE && it.start <= at("2026-12-27T03:02") && it.end > at("2026-12-27T03:02") } }
+        assertTrue(!awakeAtThree(still) && awakeAtThree(up))
+        assertTrue("${up.awakeMinutes}", up.awakeMinutes - still.awakeMinutes in 5..15)
         // The same steps over a long time out of reach say nothing of any one minute.
         val apart = found(day + sofa + asleep + morning, now = "2026-12-27T10:00", walked = listOf(walk("2026-12-27T01:00", 120, 60))).session
-        assertEquals(0, apart.awakeMinutes)
+        assertEquals(still.awakeMinutes, apart.awakeMinutes)
     }
 
     @Test
@@ -125,7 +172,8 @@ class PulseNightTest {
 
     @Test
     fun `without the wearer's waking pulse nothing says the night's is low`() {
-        assertNone(PulseNight.Reason.NO_WAKING_LEVEL, estimate(asleep, now = "2026-12-27T09:00"))
+        assertNone(PulseNight.Reason.NO_WINDOW, estimate(asleep, now = "2026-12-27T09:00"))
+        assertNone(PulseNight.Reason.NO_WAKING_LEVEL, estimate(pulse("2026-12-26T22:00", "2026-12-26T23:30", 66) + asleep, now = "2026-12-27T09:00"))
         // The first night recorded: the morning after it is enough.
         assertNear("2026-12-27T07:30", found(asleep + morning, now = "2026-12-27T10:00").session.end, 20)
     }
